@@ -16,6 +16,8 @@ A macOS-style dock for KDE Plasma 6 on Wayland, with a "liquid glass" look. Two 
     it forward, or drop the file on an icon to open it with that app; drop an app shortcut
     (a `.desktop` file, e.g. from the desktop) to pin that app where it's dropped;
   - running-app dots, magnification on hover, the app name as a tooltip;
+  - when there are too many icons for the screen's width, they get smaller (magnified icons
+    keep their full size);
   - minimized windows go into their app's icon (Magic Lamp and similar effects), also when
     minimized from the title bar;
   - a right-click menu: the app's windows, its desktop actions (New Private Window, …), recent

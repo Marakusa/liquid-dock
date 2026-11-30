@@ -13,8 +13,14 @@ Window {
     id: window
 
     title: "Liquid Dock"
-    width: content.rowWidth + 2 * content.padding
-    height: content.headroom + content.iconSize + 2 * content.padding
+    width: wantedWidth
+    height: wantedHeight
+    readonly property int wantedWidth: Math.ceil(content.rowWidth + 2 * content.padding)
+    readonly property int wantedHeight: content.headroom + content.iconSize + 2 * content.padding
+    // After several quick resizes (icons shrinking to fit as apps appear), KWin can configure the
+    // window with an older size. The bindings don't re-run for that, so ask for the right size again.
+    onWidthChanged: if (width !== wantedWidth) Qt.callLater(() => { if (width !== wantedWidth) width = Qt.binding(() => wantedWidth); })
+    onHeightChanged: if (height !== wantedHeight) Qt.callLater(() => { if (height !== wantedHeight) height = Qt.binding(() => wantedHeight); })
     // Shown once the layer-shell margins are set (see Component.onCompleted).
     visible: false
     color: "transparent"
@@ -133,20 +139,6 @@ Window {
         id: content
         anchors.fill: parent
 
-        readonly property int iconSize: 64
-        readonly property int padding: 19
-        readonly property int gap: 21
-        readonly property int dividerWidth: 12
-        // Space between the dock and the screen edge: a layer-shell margin.
-        readonly property int edgeGap: 10
-
-        // Magnification and bounce rise above the glass into `headroom` (ShapeInsetTop in kwinrc).
-        readonly property real maxScale: 1.75
-        readonly property real reach: iconSize * 2.6
-        readonly property int magnifyRoom: Math.ceil(iconSize * (maxScale - 1)) + 2
-        readonly property int bounceHeight: 30
-        readonly property int headroom: magnifyRoom + bounceHeight
-
         readonly property int appCount: tasksModel.count
         readonly property var places: [
             { name: "Downloads", icon: "folder-download",
@@ -154,6 +146,34 @@ Window {
             { name: "Trash", icon: "user-trash", url: "trash:/" },
         ]
         readonly property int slotCount: appCount + places.length
+
+        // Space between the dock and the screen edge: a layer-shell margin.
+        readonly property int edgeGap: 10
+
+        // Magnification and bounce rise above the glass into `headroom` (ShapeInsetTop in kwinrc).
+        // These stay the same at any icon size, so the headroom always matches the effect, and a
+        // magnified icon is as big as on a full-size dock (as on macOS).
+        readonly property int magnifyRoom: 50
+        readonly property int bounceHeight: 30
+        readonly property int headroom: magnifyRoom + bounceHeight
+        // Magnification widens the dock by about this much at most (the cos² bumps of the icons
+        // near the pointer add up to magnifyRoom * reach / pitch).
+        readonly property real magnifyWidth: magnifyRoom * 2.6 * 64 / (64 + 21)
+
+        // Full-size icons, shrunk when they wouldn't fit the screen's width (as on macOS).
+        readonly property real screenWidth: window.screen ? window.screen.width : 1920
+        readonly property real fit: {
+            const full = slotCount * (64 + 21) + 12 + 2 * 19;
+            const room = screenWidth - 2 * edgeGap - magnifyWidth;
+            return Math.max(0.35, Math.min(1, room / full));
+        }
+        readonly property int iconSize: Math.floor(64 * fit)
+        readonly property int padding: Math.round(19 * fit)
+        readonly property int gap: Math.round(21 * fit)
+        readonly property int dividerWidth: Math.round(12 * fit)
+
+        readonly property real maxScale: 1 + (magnifyRoom - 2) / iconSize
+        readonly property real reach: iconSize * 2.6
 
         readonly property bool menuOpen: DockBackend.menuOpen
 
