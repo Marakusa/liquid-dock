@@ -126,6 +126,7 @@ void LiquidGlassEffect::reconfigure(ReconfigureFlags)
     m_revealEndTimer.setInterval(std::max(0, cfg.readEntry("RevealHideDelay", 400)));
     m_fillOnMaximize = cfg.readEntry("FillOnMaximize", true);
     m_fillGap = std::max(0.0, cfg.readEntry("FillGap", 0.0));
+    m_fillDuration = animationTime(cfg, QStringLiteral("FillAnimationDuration"), std::chrono::milliseconds(150));
 
     const auto windows = effects->stackingOrder();
     for (EffectWindow *w : windows) {
@@ -184,6 +185,12 @@ void LiquidGlassEffect::updateWindow(EffectWindow *w)
 void LiquidGlassEffect::slotWindowAdded(EffectWindow *w)
 {
     connect(w, &EffectWindow::windowFrameGeometryChanged, this, [this](EffectWindow *window) {
+        if (auto it = m_morphs.find(window); it != m_morphs.end() && !it->second.started
+            && window->frameGeometry().size() != it->second.from.size()) {
+            it->second.started = true;
+            it->second.start = std::chrono::steady_clock::now();
+            effects->addRepaintFull();
+        }
         updateWindow(window);
         scheduleDodgeCheck();
     });
@@ -214,6 +221,7 @@ void LiquidGlassEffect::slotWindowAdded(EffectWindow *w)
 
 void LiquidGlassEffect::slotWindowDeleted(EffectWindow *w)
 {
+    m_morphs.erase(w);
     if (auto it = m_windows.find(w); it != m_windows.end()) {
         effects->makeOpenGLContextCurrent();
         m_windows.erase(it);
@@ -303,10 +311,48 @@ void LiquidGlassEffect::fillOrRestore(Window *window)
         m_filled[window] = window->geometryRestore();
     }
     qCDebug(LIQUIDGLASS) << "maximize of" << window->caption() << "->" << target;
+    startMorph(window);
     m_adjustingMaximize = true;
     window->maximize(MaximizeRestore);
     window->moveResize(target);
     m_adjustingMaximize = false;
+}
+
+void LiquidGlassEffect::startMorph(Window *window)
+{
+    EffectWindow *w = window->effectWindow();
+    if (!w || !w->isVisible() || m_fillDuration.count() <= 0) {
+        return;
+    }
+    if (m_morphs.contains(w)) {
+        endMorph(w); // filled again mid-animation: start over from where it is now
+    }
+    // Snapshot the current contents now; the animation starts once the app has resized.
+    redirect(w);
+    Morph morph;
+    morph.from = window->frameGeometry();
+    m_morphs[w] = morph;
+    // The app may never resize (it can refuse, or already have that size): don't wait forever.
+    QTimer::singleShot(1000, this, [this, guard = QPointer<EffectWindow>(w)]() {
+        if (guard) {
+            if (auto it = m_morphs.find(guard); it != m_morphs.end() && !it->second.started) {
+                endMorph(guard);
+            }
+        }
+    });
+}
+
+void LiquidGlassEffect::endMorph(EffectWindow *w)
+{
+    if (m_morphs.erase(w)) {
+        unredirect(w);
+        w->addRepaintFull();
+    }
+}
+
+static qreal easeOutCubic(qreal t)
+{
+    return 1 - std::pow(1 - t, 3);
 }
 
 // ---- Dodge windows -------------------------------------------------------------------------
@@ -501,6 +547,19 @@ void LiquidGlassEffect::prePaintScreen(ScreenPrePaintData &data)
 
 void LiquidGlassEffect::postPaintScreen()
 {
+    const auto now = std::chrono::steady_clock::now();
+    std::vector<EffectWindow *> finished;
+    for (const auto &[w, morph] : m_morphs) {
+        if (morph.started && now - morph.start >= m_fillDuration) {
+            finished.push_back(w);
+        }
+    }
+    for (EffectWindow *w : finished) {
+        endMorph(w);
+    }
+    if (!m_morphs.empty()) {
+        effects->addRepaintFull();
+    }
     for (auto &[w, info] : m_windows) {
         if (isAnimating(info)) {
             effects->addRepaintFull();
@@ -513,6 +572,9 @@ void LiquidGlassEffect::postPaintScreen()
 void LiquidGlassEffect::prePaintWindow(RenderView *view, EffectWindow *w, WindowPrePaintData &data)
 {
     if (auto it = m_windows.find(w); it != m_windows.end() && it->second.hideProgress > 0.0) {
+        data.setTransformed();
+    }
+    if (m_morphs.contains(w)) {
         data.setTransformed();
     }
     effects->prePaintWindow(view, w, data);
@@ -530,20 +592,42 @@ bool LiquidGlassEffect::paintWindow(const RenderTarget &renderTarget, const Rend
         data.translate(0, e * distance);
         data.multiplyOpacity(1.0 - e);
     }
+    if (auto it = m_morphs.find(w); it != m_morphs.end()) {
+        // Drawn at the old geometry until the app has resized, then eased to the new one.
+        const Morph &morph = it->second;
+        qreal t = 0;
+        if (morph.started) {
+            t = std::clamp(std::chrono::duration<qreal>(std::chrono::steady_clock::now() - morph.start) / std::chrono::duration<qreal>(m_fillDuration), 0.0, 1.0);
+        }
+        const qreal e = easeOutCubic(t);
+        const RectF to = w->frameGeometry();
+        if (to.width() > 0 && to.height() > 0) {
+            const qreal x = morph.from.x() + (to.x() - morph.from.x()) * e;
+            const qreal y = morph.from.y() + (to.y() - morph.from.y()) * e;
+            const qreal width = morph.from.width() + (to.width() - morph.from.width()) * e;
+            const qreal height = morph.from.height() + (to.height() - morph.from.height()) * e;
+            data.setXScale(data.xScale() * width / to.width());
+            data.setYScale(data.yScale() * height / to.height());
+            data.translate(x - to.x(), y - to.y());
+        }
+        data.setCrossFadeProgress(e);
+    }
     return effects->paintWindow(renderTarget, viewport, w, mask, deviceRegion, data);
 }
 
 bool LiquidGlassEffect::isActive() const
 {
-    return m_shader && !m_windows.empty() && !effects->isScreenLocked();
+    return (m_shader && !m_windows.empty() && !effects->isScreenLocked()) || !m_morphs.empty();
 }
 
 bool LiquidGlassEffect::drawWindow(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, int mask, const Region &deviceRegion, WindowPaintData &data)
 {
     if (auto it = m_windows.find(w); it != m_windows.end()) {
         paintGlass(renderTarget, viewport, w, it->second, mask, deviceRegion, data);
+        return effects->drawWindow(renderTarget, viewport, w, mask, deviceRegion, data);
     }
-    return effects->drawWindow(renderTarget, viewport, w, mask, deviceRegion, data);
+    // Other windows: draws the window, plus its old contents fading out while it morphs.
+    return CrossFadeEffect::drawWindow(renderTarget, viewport, w, mask, deviceRegion, data);
 }
 
 void LiquidGlassEffect::paintGlass(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, WindowData &info, int mask, const Region &deviceRegion, const WindowPaintData &data)

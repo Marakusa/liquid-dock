@@ -107,6 +107,7 @@ Optional, in `~/.config/kwinrc`, group `[Effect-liquidglass]`. Reload with
 | `RevealHideDelay` | 400 | How long after the pointer leaves a revealed dock it hides again, in ms |
 | `FillOnMaximize` | true | Maximizing a window fills the area above the dock instead (Ctrl held: real maximize) |
 | `FillGap` | 0 | Space between a filled window and the dock, in px |
+| `FillAnimationDuration` | 150 | Length of the fill animation in ms (0 = none) |
 
 `ShapeInsetTop` must match the dock's `headroom` in `dock/qml/Main.qml`.
 

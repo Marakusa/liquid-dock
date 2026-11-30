@@ -2,6 +2,7 @@
 #pragma once
 
 #include "effect/effect.h"
+#include "effect/offscreeneffect.h"
 #include "opengl/glutils.h"
 
 #include <QColor>
@@ -19,7 +20,8 @@ namespace KWin
 class BackgroundEffectItem;
 class Window;
 
-class LiquidGlassEffect : public Effect
+// A CrossFadeEffect so the fill animation can fade the window's old contents into the new.
+class LiquidGlassEffect : public CrossFadeEffect
 {
     Q_OBJECT
 
@@ -81,6 +83,8 @@ private:
     void slotMaximizeAboutToChange(Window *window, MaximizeMode mode);
     void fillOrRestore(Window *window);
     RectF fillArea(Window *window) const;
+    void startMorph(Window *window);
+    void endMorph(EffectWindow *w);
     void paintGlass(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, WindowData &info, int mask, const Region &deviceRegion, const WindowPaintData &data);
 
     std::unique_ptr<GLShader> m_shader;
@@ -129,6 +133,17 @@ private:
     qreal m_fillGap = 0; // space between a filled window and the dock's glass
     bool m_adjustingMaximize = false;
     std::unordered_map<Window *, RectF> m_filled; // window filled by us -> geometry to go back to
+
+    // Fill/un-fill animation, like KWin's Maximize effect: the window is drawn moving and scaling
+    // from its old geometry to the new one while its old contents fade out.
+    struct Morph
+    {
+        RectF from; // frame geometry before the fill
+        bool started = false; // the window has its new size (the app has committed it)
+        std::chrono::steady_clock::time_point start;
+    };
+    std::unordered_map<EffectWindow *, Morph> m_morphs;
+    std::chrono::milliseconds m_fillDuration{150};
 
     RenderView *m_currentView = nullptr;
     std::unordered_map<EffectWindow *, WindowData> m_windows;
