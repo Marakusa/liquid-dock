@@ -1,0 +1,3 @@
+build/
+demo/state/
+.claude/settings.local.json

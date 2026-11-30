@@ -1,0 +1,509 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Liquid Glass: renders a refractive glass material behind matching windows.
+// Structure follows KWin 6.8's built-in blur effect (src/plugins/blur/blur.cpp):
+// the backdrop behind the window is copied out of the render target, then a
+// shader draws it back with lens-like distortion before the window is painted.
+
+#include "liquidglasseffect.h"
+
+#include "core/output.h"
+#include "core/rendertarget.h"
+#include "core/renderviewport.h"
+#include "effect/effecthandler.h"
+#include "effect/effectwindow.h"
+#include "opengl/eglcontext.h"
+#include "scene/backgroundeffectitem.h"
+#include "scene/windowitem.h"
+#include "window.h"
+
+#include <KConfigGroup>
+#include <KSharedConfig>
+
+#include <QLoggingCategory>
+#include <QMatrix4x4>
+#include <QPointer>
+#include <QTimer>
+
+#include <algorithm>
+#include <cmath>
+
+Q_LOGGING_CATEGORY(LIQUIDGLASS, "kwin_effect_liquidglass", QtInfoMsg)
+
+static void ensureResources()
+{
+    Q_INIT_RESOURCE(liquidglass);
+}
+
+namespace KWin
+{
+
+LiquidGlassEffect::LiquidGlassEffect()
+{
+    ensureResources();
+
+    m_shader = ShaderManager::instance()->generateShaderFromFile(ShaderTrait::MapTexture,
+                                                                 QStringLiteral(":/effects/liquidglass/shaders/glass.vert"),
+                                                                 QStringLiteral(":/effects/liquidglass/shaders/glass.frag"));
+    if (!m_shader) {
+        qCWarning(LIQUIDGLASS) << "Failed to compile the liquid glass shader";
+        m_shader.reset();
+        return;
+    }
+    m_loc.mvp = m_shader->uniformLocation("modelViewProjectionMatrix");
+    m_loc.box = m_shader->uniformLocation("box");
+    m_loc.texSize = m_shader->uniformLocation("texSize");
+    m_loc.radius = m_shader->uniformLocation("radius");
+    m_loc.squircle = m_shader->uniformLocation("squircle");
+    m_loc.bezel = m_shader->uniformLocation("bezel");
+    m_loc.refraction = m_shader->uniformLocation("refraction");
+    m_loc.aberration = m_shader->uniformLocation("aberration");
+    m_loc.blurRadius = m_shader->uniformLocation("blurRadius");
+    m_loc.saturation = m_shader->uniformLocation("saturation");
+    m_loc.tint = m_shader->uniformLocation("tint");
+    m_loc.highlight = m_shader->uniformLocation("highlight");
+    m_loc.opacity = m_shader->uniformLocation("opacity");
+
+    reconfigure(ReconfigureAll);
+
+    connect(effects, &EffectsHandler::windowAdded, this, &LiquidGlassEffect::slotWindowAdded);
+    connect(effects, &EffectsHandler::windowDeleted, this, &LiquidGlassEffect::slotWindowDeleted);
+    connect(effects, &EffectsHandler::viewRemoved, this, &LiquidGlassEffect::slotViewRemoved);
+    connect(effects, &EffectsHandler::windowClosed, this, &LiquidGlassEffect::scheduleDodgeCheck);
+    connect(effects, &EffectsHandler::desktopChanged, this, &LiquidGlassEffect::scheduleDodgeCheck);
+    connect(effects, &EffectsHandler::stackingOrderChanged, this, &LiquidGlassEffect::scheduleDodgeCheck);
+
+    const auto windows = effects->stackingOrder();
+    for (EffectWindow *w : windows) {
+        slotWindowAdded(w);
+    }
+    qCInfo(LIQUIDGLASS) << "Liquid glass effect loaded";
+}
+
+LiquidGlassEffect::~LiquidGlassEffect()
+{
+    // Never leave a dock hidden behind when the effect is unloaded.
+    for (auto &[w, data] : m_windows) {
+        if (data.hiddenByUs && w->window()) {
+            w->window()->setHidden(false);
+        }
+    }
+    effects->makeOpenGLContextCurrent();
+    m_windows.clear();
+}
+
+bool LiquidGlassEffect::supported()
+{
+    return effects->isOpenGLCompositing();
+}
+
+void LiquidGlassEffect::reconfigure(ReconfigureFlags)
+{
+    const KConfigGroup cfg = effects->config()->group(QStringLiteral("Effect-liquidglass"));
+    m_matchCaption = cfg.readEntry("MatchCaption", QString());
+    m_matchClass = cfg.readEntry("MatchClass", QString());
+    m_matchDockClass = cfg.readEntry("MatchDockClass", QStringLiteral("liquid-dock"));
+    m_cornerRadius = cfg.readEntry("CornerRadius", 46.0);
+    m_squircle = std::clamp(cfg.readEntry("Squircle", 3.0), 2.0, 12.0);
+    m_bezelWidth = cfg.readEntry("BezelWidth", 18.0);
+    m_refraction = cfg.readEntry("Refraction", 12.0);
+    m_aberration = cfg.readEntry("Aberration", 0.12);
+    m_blurRadius = cfg.readEntry("BlurRadius", 1.0);
+    m_saturation = cfg.readEntry("Saturation", 1.08);
+    m_tint = cfg.readEntry("Tint", QColor(255, 255, 255, 10));
+    m_highlight = cfg.readEntry("Highlight", 0.3);
+    m_shapeInsetTop = std::max(0.0, cfg.readEntry("ShapeInsetTop", 80.0));
+    m_shapeInsetBottom = std::max(0.0, cfg.readEntry("ShapeInsetBottom", 0.0));
+    m_dodgeWindows = cfg.readEntry("DodgeWindows", true);
+    m_dodgeIgnore = cfg.readEntry("DodgeIgnore", QStringList());
+    m_hideDuration = std::chrono::milliseconds(std::max(1, cfg.readEntry("HideDuration", 280)));
+
+    const auto windows = effects->stackingOrder();
+    for (EffectWindow *w : windows) {
+        updateWindow(w);
+    }
+    effects->addRepaintFull();
+    scheduleDodgeCheck();
+}
+
+RectF LiquidGlassEffect::glassRect(EffectWindow *w) const
+{
+    const qreal top = std::min<qreal>(m_shapeInsetTop, w->height() - 1);
+    const qreal height = std::max<qreal>(1, w->height() - top - m_shapeInsetBottom);
+    return RectF(0, top, w->width(), height);
+}
+
+bool LiquidGlassEffect::matches(EffectWindow *w) const
+{
+    if (w->isDeleted() || w->isDesktop()) {
+        return false;
+    }
+    if (!m_matchCaption.isEmpty() && w->caption() == m_matchCaption) {
+        return true;
+    }
+    if (!m_matchClass.isEmpty() && w->windowClass().contains(m_matchClass, Qt::CaseInsensitive)) {
+        return true;
+    }
+    // Layer-shell docks have no title, so match them by window class, but only Dock-type windows.
+    if (!m_matchDockClass.isEmpty() && w->isDock() && w->windowClass().contains(m_matchDockClass, Qt::CaseInsensitive)) {
+        return true;
+    }
+    return false;
+}
+
+void LiquidGlassEffect::updateWindow(EffectWindow *w)
+{
+    if (matches(w)) {
+        WindowData &data = m_windows[w];
+        if (!data.item) {
+            data.item = std::make_unique<BackgroundEffectItem>(w->windowItem());
+            qCInfo(LIQUIDGLASS) << "Applying liquid glass to" << w->caption() << w->windowClass();
+        }
+        // All refraction samples stay inside the window, so the effect area is the window itself.
+        data.item->setEffectBoundingRect(glassRect(w));
+        w->addRepaintFull();
+    } else if (auto it = m_windows.find(w); it != m_windows.end()) {
+        if (it->second.hiddenByUs && w->window()) {
+            w->window()->setHidden(false);
+        }
+        effects->makeOpenGLContextCurrent();
+        m_windows.erase(it);
+        w->addRepaintFull();
+    }
+}
+
+void LiquidGlassEffect::slotWindowAdded(EffectWindow *w)
+{
+    connect(w, &EffectWindow::windowFrameGeometryChanged, this, [this](EffectWindow *window) {
+        updateWindow(window);
+        scheduleDodgeCheck();
+    });
+    connect(w, &EffectWindow::minimizedChanged, this, &LiquidGlassEffect::scheduleDodgeCheck);
+    connect(w, &EffectWindow::windowHiddenChanged, this, &LiquidGlassEffect::scheduleDodgeCheck);
+    connect(w, &EffectWindow::windowDesktopsChanged, this, &LiquidGlassEffect::scheduleDodgeCheck);
+    if (Window *window = w->window()) {
+        connect(window, &Window::captionChanged, this, [this, w]() {
+            updateWindow(w);
+        });
+    }
+    if (w->isDock()) {
+        qCDebug(LIQUIDGLASS) << "dock window added: caption" << w->caption() << "class" << w->windowClass();
+    }
+    updateWindow(w);
+    scheduleDodgeCheck();
+}
+
+void LiquidGlassEffect::slotWindowDeleted(EffectWindow *w)
+{
+    if (auto it = m_windows.find(w); it != m_windows.end()) {
+        effects->makeOpenGLContextCurrent();
+        m_windows.erase(it);
+    }
+    scheduleDodgeCheck();
+}
+
+void LiquidGlassEffect::slotViewRemoved(RenderView *view)
+{
+    effects->makeOpenGLContextCurrent();
+    for (auto &[window, data] : m_windows) {
+        data.render.erase(view);
+    }
+}
+
+// ---- Dodge windows -------------------------------------------------------------------------
+//
+// When any ordinary window overlaps a glass window (the dock), the dock slides down and fades
+// out. Once fully out it is really hidden (Window::setHidden) so clicks reach the window above.
+// When nothing overlaps any more it is unhidden and animates back in.
+
+static qreal easeInOutCubic(qreal t)
+{
+    return t < 0.5 ? 4 * t * t * t : 1 - std::pow(-2 * t + 2, 3) / 2;
+}
+
+void LiquidGlassEffect::scheduleDodgeCheck()
+{
+    // Coalesce bursts of signals (a drag emits one per step) and stay out of the paint path.
+    if (m_dodgeCheckPending) {
+        return;
+    }
+    m_dodgeCheckPending = true;
+    QTimer::singleShot(0, this, [this]() {
+        m_dodgeCheckPending = false;
+        updateDodge();
+    });
+}
+
+bool LiquidGlassEffect::overlapsDock(EffectWindow *dock) const
+{
+    const RectF dockRect = glassRect(dock).translated(dock->frameGeometry().topLeft());
+    const auto windows = effects->stackingOrder();
+    for (EffectWindow *w : windows) {
+        if (w == dock || m_windows.contains(w) || w->isDeleted() || w->isMinimized() || !w->isOnCurrentDesktop()) {
+            continue;
+        }
+        if (!(w->isNormalWindow() || w->isDialog() || w->isUtility())) {
+            continue;
+        }
+        if (w->window() && w->window()->isHidden()) {
+            continue;
+        }
+        if (m_dodgeIgnore.contains(w->caption())) {
+            continue;
+        }
+        if (w->frameGeometry().intersects(dockRect)) {
+            qCDebug(LIQUIDGLASS) << "dock" << dockRect << "overlapped by" << w->caption() << w->frameGeometry();
+            return true;
+        }
+    }
+    return false;
+}
+
+void LiquidGlassEffect::updateDodge()
+{
+    for (auto &[dock, data] : m_windows) {
+        const bool want = m_dodgeWindows && overlapsDock(dock);
+        if (want == data.wantHidden) {
+            continue;
+        }
+        data.wantHidden = want;
+        qCDebug(LIQUIDGLASS) << (want ? "hiding" : "showing") << dock->caption() << dock->frameGeometry();
+        data.lastTick = std::chrono::steady_clock::now();
+        if (!want && data.hiddenByUs) {
+            // Bring it back (still drawn fully faded/slid out) and let the animation run.
+            setDockHidden(dock, data, false);
+        }
+        dock->addRepaintFull();
+        effects->addRepaintFull();
+    }
+}
+
+void LiquidGlassEffect::setDockHidden(EffectWindow *dock, WindowData &data, bool hidden)
+{
+    if (Window *window = dock->window()) {
+        window->setHidden(hidden);
+        data.hiddenByUs = hidden;
+    }
+}
+
+bool LiquidGlassEffect::isAnimating(const WindowData &data) const
+{
+    return data.wantHidden ? data.hideProgress < 1.0 : data.hideProgress > 0.0;
+}
+
+void LiquidGlassEffect::prePaintScreen(ScreenPrePaintData &data)
+{
+    m_currentView = data.view;
+
+    const auto now = std::chrono::steady_clock::now();
+    for (auto &[w, info] : m_windows) {
+        if (!isAnimating(info)) {
+            continue;
+        }
+        const qreal step = std::chrono::duration<qreal>(now - info.lastTick) / std::chrono::duration<qreal>(m_hideDuration);
+        info.lastTick = now;
+        info.hideProgress = std::clamp(info.hideProgress + (info.wantHidden ? step : -step), 0.0, 1.0);
+        if (info.wantHidden && info.hideProgress >= 1.0 && !info.hiddenByUs) {
+            // Fully out: hide for real, but not from inside the paint pass.
+            QTimer::singleShot(0, this, [this, win = QPointer<EffectWindow>(w)]() {
+                if (!win) {
+                    return;
+                }
+                if (auto it = m_windows.find(win); it != m_windows.end() && it->second.wantHidden && it->second.hideProgress >= 1.0) {
+                    setDockHidden(win, it->second, true);
+                }
+            });
+        }
+    }
+
+    effects->prePaintScreen(data);
+}
+
+void LiquidGlassEffect::postPaintScreen()
+{
+    for (auto &[w, info] : m_windows) {
+        if (isAnimating(info)) {
+            effects->addRepaintFull();
+            break;
+        }
+    }
+    effects->postPaintScreen();
+}
+
+void LiquidGlassEffect::prePaintWindow(RenderView *view, EffectWindow *w, WindowPrePaintData &data)
+{
+    if (auto it = m_windows.find(w); it != m_windows.end() && it->second.hideProgress > 0.0) {
+        data.setTransformed();
+    }
+    effects->prePaintWindow(view, w, data);
+}
+
+bool LiquidGlassEffect::paintWindow(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, int mask, const Region &deviceRegion, WindowPaintData &data)
+{
+    if (auto it = m_windows.find(w); it != m_windows.end() && it->second.hideProgress > 0.0) {
+        const qreal e = easeInOutCubic(it->second.hideProgress);
+        // Slide to just past the bottom of the screen the dock is on.
+        qreal distance = w->height() * 1.5;
+        if (LogicalOutput *output = w->screen()) {
+            distance = std::max<qreal>(distance * 0.5, output->geometry().bottom() - w->frameGeometry().top() + 8);
+        }
+        data.translate(0, e * distance);
+        data.multiplyOpacity(1.0 - e);
+    }
+    return effects->paintWindow(renderTarget, viewport, w, mask, deviceRegion, data);
+}
+
+bool LiquidGlassEffect::isActive() const
+{
+    return m_shader && !m_windows.empty() && !effects->isScreenLocked();
+}
+
+bool LiquidGlassEffect::drawWindow(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, int mask, const Region &deviceRegion, WindowPaintData &data)
+{
+    if (auto it = m_windows.find(w); it != m_windows.end()) {
+        paintGlass(renderTarget, viewport, w, it->second, mask, deviceRegion, data);
+    }
+    return effects->drawWindow(renderTarget, viewport, w, mask, deviceRegion, data);
+}
+
+void LiquidGlassEffect::paintGlass(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, WindowData &info, int mask, const Region &deviceRegion, const WindowPaintData &data)
+{
+    Q_UNUSED(mask)
+    // Translation (our hide slide) is supported; scaling (e.g. open/close animations) is not yet.
+    if (!qFuzzyCompare(data.xScale(), 1.0) || !qFuzzyCompare(data.yScale(), 1.0)) {
+        return;
+    }
+    if (data.opacity() * w->opacity() <= 0.0) {
+        return;
+    }
+
+    const qreal scale = viewport.scale();
+    const Rect backgroundRect = RectF(w->pos().x() + data.xTranslation(), w->pos().y() + data.yTranslation(), w->width(), w->height()).rounded();
+    const Rect deviceBackgroundRect = viewport.mapToDeviceCoordinates(backgroundRect).rounded();
+    const Rect scaledBackgroundRect = backgroundRect.scaled(scale).rounded();
+    if (backgroundRect.isEmpty()) {
+        return;
+    }
+
+    // Parts of the glass that actually need painting this frame, in device pixels relative to the window.
+    QList<RectF> effectiveShape;
+    const RectF localDeviceRect(0, 0, scaledBackgroundRect.width(), scaledBackgroundRect.height());
+    if (deviceRegion != Region::infinite()) {
+        for (const Rect &clip : deviceRegion.rects()) {
+            const RectF r = RectF(clip.translated(-deviceBackgroundRect.topLeft())).intersected(localDeviceRect);
+            if (!r.isEmpty()) {
+                effectiveShape.append(r);
+            }
+        }
+    } else {
+        effectiveShape.append(localDeviceRect);
+    }
+    if (effectiveShape.isEmpty()) {
+        return;
+    }
+
+    // (Re)allocate the backdrop texture at device resolution.
+    RenderData &render = info.render[m_currentView];
+    GLenum textureFormat = GL_RGBA8;
+    if (renderTarget.texture()) {
+        textureFormat = renderTarget.texture()->internalFormat();
+    }
+    const QSize textureSize = scaledBackgroundRect.size();
+    if (!render.texture || render.texture->size() != textureSize || render.texture->internalFormat() != textureFormat) {
+        render.framebuffer.reset();
+        render.texture = GLTexture::allocate(textureFormat, textureSize);
+        if (!render.texture) {
+            qCWarning(LIQUIDGLASS) << "Failed to allocate backdrop texture";
+            return;
+        }
+        render.texture->setFilter(GL_LINEAR);
+        render.texture->setWrapMode(GL_CLAMP_TO_EDGE);
+        render.framebuffer = std::make_unique<GLFramebuffer>(render.texture.get());
+        if (!render.framebuffer->valid()) {
+            qCWarning(LIQUIDGLASS) << "Failed to create backdrop framebuffer";
+            render.framebuffer.reset();
+            render.texture.reset();
+            return;
+        }
+        EglContext::currentContext()->pushFramebuffer(render.framebuffer.get());
+        glClearColor(0, 0, 0, 0);
+        glClear(GL_COLOR_BUFFER_BIT);
+        EglContext::currentContext()->popFramebuffer();
+    }
+
+    // Copy the freshly painted backdrop. Unchanged areas keep last frame's copy; the
+    // BackgroundEffectItem guarantees the whole window is repainted when anything below changes.
+    const Region dirtyRegion = viewport.mapFromDeviceCoordinatesContained(deviceRegion) & backgroundRect;
+    for (const Rect &dirty : dirtyRegion.rects()) {
+        const Rect dest = RectF(dirty.translated(-backgroundRect.topLeft())).scaled(scale).rounded();
+        render.framebuffer->blitFromRenderTarget(renderTarget, viewport, dirty, dest);
+    }
+
+    // Geometry: the clipped rects, in device pixels relative to the window, with matching texcoords.
+    GLVertexBuffer *vbo = GLVertexBuffer::streamingBuffer();
+    vbo->reset();
+    vbo->setAttribLayout(std::span(GLVertexBuffer::GLVertex2DLayout), sizeof(GLVertex2D));
+    const int vertexCount = effectiveShape.size() * 6;
+    if (auto result = vbo->map<GLVertex2D>(vertexCount)) {
+        auto map = *result;
+        size_t i = 0;
+        const float tw = textureSize.width();
+        const float th = textureSize.height();
+        for (const RectF &rect : effectiveShape) {
+            const float x0 = rect.left(), y0 = rect.top(), x1 = rect.right(), y1 = rect.bottom();
+            const float u0 = x0 / tw, v0 = 1.0f - y0 / th, u1 = x1 / tw, v1 = 1.0f - y1 / th;
+            map[i++] = GLVertex2D{.position = QVector2D(x0, y0), .texcoord = QVector2D(u0, v0)};
+            map[i++] = GLVertex2D{.position = QVector2D(x1, y1), .texcoord = QVector2D(u1, v1)};
+            map[i++] = GLVertex2D{.position = QVector2D(x0, y1), .texcoord = QVector2D(u0, v1)};
+            map[i++] = GLVertex2D{.position = QVector2D(x0, y0), .texcoord = QVector2D(u0, v0)};
+            map[i++] = GLVertex2D{.position = QVector2D(x1, y0), .texcoord = QVector2D(u1, v0)};
+            map[i++] = GLVertex2D{.position = QVector2D(x1, y1), .texcoord = QVector2D(u1, v1)};
+        }
+        vbo->unmap();
+    } else {
+        qCWarning(LIQUIDGLASS) << "Failed to map vertex buffer";
+        return;
+    }
+
+    ShaderManager::instance()->pushShader(m_shader.get());
+
+    QMatrix4x4 projection = viewport.projectionMatrix();
+    projection.translate(scaledBackgroundRect.x(), scaledBackgroundRect.y());
+
+    // The glass shape is the window minus the top/bottom insets.
+    const RectF shape = glassRect(w);
+    const float halfW = textureSize.width() * 0.5f;
+    const float halfH = shape.height() * scale * 0.5f;
+    const float centerY = shape.y() * scale + halfH;
+    const float radius = m_cornerRadius > 0 ? std::min<float>(m_cornerRadius * scale, std::min(halfW, halfH))
+                                            : std::min(halfW, halfH);
+
+    m_shader->setUniform(m_loc.mvp, projection);
+    m_shader->setUniform(m_loc.box, QVector4D(halfW, centerY, halfW, halfH));
+    m_shader->setUniform(m_loc.texSize, QVector2D(textureSize.width(), textureSize.height()));
+    m_shader->setUniform(m_loc.radius, radius);
+    m_shader->setUniform(m_loc.squircle, float(m_squircle));
+    m_shader->setUniform(m_loc.bezel, float(m_bezelWidth * scale));
+    m_shader->setUniform(m_loc.refraction, float(m_refraction * scale));
+    m_shader->setUniform(m_loc.aberration, float(m_aberration));
+    m_shader->setUniform(m_loc.blurRadius, float(m_blurRadius * scale));
+    m_shader->setUniform(m_loc.saturation, float(m_saturation));
+    m_shader->setUniform(m_loc.tint, QVector4D(m_tint.redF(), m_tint.greenF(), m_tint.blueF(), m_tint.alphaF()));
+    m_shader->setUniform(m_loc.highlight, float(m_highlight));
+    m_shader->setUniform(m_loc.opacity, float(w->opacity() * data.opacity()));
+
+    render.texture->bind();
+
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    vbo->bindArrays();
+    vbo->draw(GL_TRIANGLES, 0, vertexCount);
+    vbo->unbindArrays();
+    glDisable(GL_BLEND);
+
+    ShaderManager::instance()->popShader();
+}
+
+} // namespace KWin
+
+#include "moc_liquidglasseffect.cpp"

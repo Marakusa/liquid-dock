@@ -1,0 +1,115 @@
+#version 140
+
+// Liquid glass material. All lengths are device pixels; y grows downwards in `vertex`
+// space, while texture v grows upwards (hence the flipped y in toUv()).
+
+uniform sampler2D texUnit;   // backdrop behind the window, same size as the window
+uniform vec4 box;            // xy = centre, zw = half size
+uniform vec2 texSize;
+uniform float radius;        // corner radius
+uniform float squircle;      // corner superellipse exponent (2 = circle)
+uniform float bezel;         // width of the refracting rim
+uniform float refraction;    // max inward displacement at the very edge
+uniform float aberration;    // 0..1, extra spread between R/G/B displacement
+uniform float blurRadius;    // small frosting
+uniform float saturation;
+uniform vec4 tint;           // rgb + strength in a
+uniform float highlight;     // specular rim strength
+uniform float opacity;
+
+in vec2 uv;
+in vec2 vertex;
+
+out vec4 fragColor;
+
+// Rounded box whose corners are superellipse arcs (|x|^n + |y|^n = r^n) instead of circles,
+// giving the continuous-curvature "squircle" corners used by macOS. n = 2 is a plain rounded box.
+float sdSquircleBox(vec2 p, vec2 halfSize, float r, float n)
+{
+    vec2 q = abs(p) - halfSize + vec2(r);
+    vec2 m = max(q, 0.0) / max(r, 1e-3);
+    float corner = r * pow(pow(m.x, n) + pow(m.y, n), 1.0 / n);
+    return corner + min(max(q.x, q.y), 0.0) - r;
+}
+
+float sdf(vec2 p)
+{
+    return sdSquircleBox(p - box.xy, box.zw, radius, squircle);
+}
+
+vec2 toUv(vec2 p)
+{
+    return vec2(p.x / texSize.x, 1.0 - p.y / texSize.y);
+}
+
+// Keep samples inside the window: the backdrop copy only covers the window rect.
+vec2 clampInside(vec2 p)
+{
+    return clamp(p, vec2(1.0), texSize - vec2(1.0));
+}
+
+vec3 sampleSoft(vec2 p)
+{
+    if (blurRadius <= 0.01) {
+        return texture(texUnit, toUv(clampInside(p))).rgb;
+    }
+    float r = blurRadius;
+    vec3 c = texture(texUnit, toUv(clampInside(p))).rgb * 2.0;
+    c += texture(texUnit, toUv(clampInside(p + vec2( r,  r)))).rgb;
+    c += texture(texUnit, toUv(clampInside(p + vec2(-r,  r)))).rgb;
+    c += texture(texUnit, toUv(clampInside(p + vec2( r, -r)))).rgb;
+    c += texture(texUnit, toUv(clampInside(p + vec2(-r, -r)))).rgb;
+    return c / 6.0;
+}
+
+void main(void)
+{
+    vec2 p = vertex;
+    float d = sdf(p);                       // < 0 inside
+    float coverage = clamp(0.5 - d, 0.0, 1.0);
+    if (coverage <= 0.0) {
+        fragColor = vec4(0.0);
+        return;
+    }
+
+    // Outward surface normal from the SDF gradient.
+    const float e = 0.75;
+    vec2 grad = vec2(sdf(p + vec2(e, 0.0)) - sdf(p - vec2(e, 0.0)),
+                     sdf(p + vec2(0.0, e)) - sdf(p - vec2(0.0, e)));
+    vec2 n = length(grad) > 1e-4 ? normalize(grad) : vec2(0.0);
+
+    // Lens bezel: displacement follows a quarter-circle profile, strongest at the rim and
+    // flattening to zero where the bezel meets the flat centre of the glass.
+    float t = max(-d, 0.0);                 // distance from the edge, inwards
+    float x = clamp(1.0 - t / max(bezel, 1.0), 0.0, 1.0);
+    float lens = 1.0 - sqrt(max(1.0 - x * x, 0.0));
+    float offset = refraction * lens;
+
+    vec2 dir = -n;                          // sample towards the centre: edges magnify the backdrop
+    vec3 col;
+    col.r = sampleSoft(p + dir * offset * (1.0 + aberration)).r;
+    col.g = sampleSoft(p + dir * offset).g;
+    col.b = sampleSoft(p + dir * offset * (1.0 - aberration)).b;
+
+    // Saturation boost and a light tint.
+    float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = mix(vec3(luma), col, saturation);
+    col = mix(col, tint.rgb, tint.a);
+
+    // Specular rim: a thin, soft line of light, a bit stronger where the edge faces the light
+    // (top-left) and fainter on the opposite side. Blended towards white rather than added,
+    // so it never blows out over bright backgrounds.
+    vec2 lightDir = normalize(vec2(-0.6, -1.0));
+    float rimFalloff = exp(-t / max(bezel * 0.07, 0.5));            // ~1-2px wide
+    float facing = 0.35 + 0.65 * pow(max(dot(n, lightDir), 0.0), 2.0)
+                 + 0.3 * pow(max(dot(n, -lightDir), 0.0), 2.0);
+    float stroke = 1.0 - smoothstep(0.0, 1.0, t);                    // hairline at the very edge
+    float rim = clamp(highlight * (facing * rimFalloff * 0.6 + stroke * 0.35), 0.0, 1.0);
+    col = mix(col, vec3(1.0), rim);
+
+    // Very faint lift inside the bezel, like light caught in the glass.
+    col = mix(col, vec3(1.0), highlight * 0.03 * lens);
+
+    float a = coverage * opacity;
+    fragColor = vec4(clamp(col, 0.0, 1.0) * a, a);
+}

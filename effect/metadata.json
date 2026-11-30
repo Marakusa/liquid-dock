@@ -1,0 +1,9 @@
+{
+    "KPlugin": {
+        "Category": "Appearance",
+        "Name": "Liquid Glass",
+        "Description": "Liquid glass material behind Liquid Dock",
+        "EnabledByDefault": true,
+        "License": "GPL"
+    }
+}

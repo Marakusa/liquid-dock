@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The dock: pinned apps and running apps from Plasma's task manager, a divider, then
+// Downloads and Trash. A layer-shell surface anchored to the bottom edge. The glass behind
+// it is drawn by the liquidglass KWin effect.
+import QtCore
+import QtQuick
+import QtQuick.Window
+import org.kde.layershell 1.0 as LayerShell
+import org.kde.taskmanager as TaskManager
+import org.kde.liquiddock
+
+Window {
+    id: window
+
+    title: "Liquid Dock"
+    width: content.rowWidth + 2 * content.padding
+    height: content.headroom + content.iconSize + 2 * content.padding
+    // Shown once the layer-shell margins are set (see Component.onCompleted).
+    visible: false
+    color: "transparent"
+    flags: Qt.FramelessWindowHint
+
+    // Scope "dock" makes KWin treat this as a Dock window (the liquidglass effect matches it);
+    // exclusionZone -1 lets other windows overlap it, so the effect can hide it.
+    LayerShell.Window.scope: "dock"
+    LayerShell.Window.anchors: LayerShell.Window.AnchorBottom
+    LayerShell.Window.layer: LayerShell.Window.LayerTop
+    LayerShell.Window.exclusionZone: -1
+    LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityOnDemand
+
+    Component.onCompleted: {
+        DockBackend.setLayerMargins(window, 0, 0, 0, content.edgeGap);
+        visible = true;
+    }
+
+    // Clicks in the empty headroom above the glass go to the windows behind the dock, except
+    // while the pointer is on the dock (magnified icons reach up into it).
+    readonly property rect inputRect: content.hoverStrength > 0 || content.menuOpen
+        ? Qt.rect(0, 0, 0, 0)
+        : Qt.rect(0, content.headroom, width, height - content.headroom)
+    onInputRectChanged: DockBackend.setInputRect(window, inputRect)
+
+    // Pinned apps, kept between runs (~/.config/liquid-dock/liquid-dock.conf).
+    Settings {
+        id: settings
+        category: "Dock"
+        property var launchers: [
+            "applications:org.kde.dolphin.desktop",
+            "applications:org.kde.konsole.desktop",
+            "applications:org.kde.kate.desktop",
+            "applications:org.kde.gwenview.desktop",
+            "applications:org.kde.kcalc.desktop",
+            "applications:org.kde.spectacle.desktop",
+            "applications:systemsettings.desktop",
+        ]
+    }
+
+    // Plasma's task manager model: launchers and windows, grouped per app. A running pinned app
+    // takes its launcher's place; unpinned running apps follow the pinned ones.
+    TaskManager.TasksModel {
+        id: tasksModel
+        groupMode: TaskManager.TasksModel.GroupApplications
+        groupInline: false
+        sortMode: TaskManager.TasksModel.SortManual
+        separateLaunchers: false
+        launchInPlace: true
+        filterByVirtualDesktop: false
+        filterByActivity: false
+        filterByScreen: false
+
+        Component.onCompleted: launcherList = settings.launchers
+        onLauncherListChanged: settings.launchers = launcherList
+    }
+
+    // The windows behind a dock icon: the children of a grouped app, or the task itself.
+    // Each entry: { row, childRow, title, active, minimized, lastActivated }.
+    function windowsOf(row) {
+        const roles = TaskManager.AbstractTasksModel;
+        const parent = tasksModel.makeModelIndex(row);
+        const describe = (childRow) => {
+            const index = tasksModel.makeModelIndex(row, childRow);
+            const last = tasksModel.data(index, roles.LastActivated);
+            return {
+                row: row,
+                childRow: childRow,
+                title: tasksModel.data(index, Qt.DisplayRole) || "",
+                active: tasksModel.data(index, roles.IsActive) === true,
+                minimized: tasksModel.data(index, roles.IsMinimized) === true,
+                lastActivated: last ? new Date(last).getTime() || 0 : 0,
+            };
+        };
+        if (tasksModel.data(parent, roles.IsGroupParent) === true) {
+            const result = [];
+            const count = tasksModel.rowCount(parent);
+            for (let i = 0; i < count; ++i)
+                result.push(describe(i));
+            return result;
+        }
+        return tasksModel.data(parent, roles.IsWindow) === true ? [describe(-1)] : [];
+    }
+
+    // Clicking an app's icon: all of its windows come forward, minimized ones included, with
+    // the one used last on top and focused. Plasma's model ignores activating a whole group,
+    // so the windows are activated one by one, oldest first.
+    function activateTask(row) {
+        const windows = windowsOf(row);
+        if (windows.length <= 1) {
+            tasksModel.requestActivate(tasksModel.makeModelIndex(row));
+            return;
+        }
+        windows.sort((a, b) => a.lastActivated - b.lastActivated);
+        for (const w of windows)
+            tasksModel.requestActivate(tasksModel.makeModelIndex(w.row, w.childRow));
+    }
+
+    Item {
+        id: content
+        anchors.fill: parent
+
+        readonly property int iconSize: 64
+        readonly property int padding: 19
+        readonly property int gap: 21
+        readonly property int dividerWidth: 12
+        // Space between the dock and the screen edge: a layer-shell margin.
+        readonly property int edgeGap: 10
+
+        // Magnification and bounce rise above the glass into `headroom` (ShapeInsetTop in kwinrc).
+        readonly property real maxScale: 1.75
+        readonly property real reach: iconSize * 2.6
+        readonly property int magnifyRoom: Math.ceil(iconSize * (maxScale - 1)) + 2
+        readonly property int bounceHeight: 30
+        readonly property int headroom: magnifyRoom + bounceHeight
+
+        readonly property int appCount: tasksModel.count
+        readonly property var places: [
+            { name: "Downloads", icon: "folder-download",
+              url: StandardPaths.writableLocation(StandardPaths.DownloadLocation) },
+            { name: "Trash", icon: "user-trash", url: "trash:/" },
+        ]
+        readonly property int slotCount: appCount + places.length
+
+        readonly property bool menuOpen: DockBackend.menuOpen
+
+        // Row width without magnification, and each icon's centre in that layout. Magnification
+        // is computed against these fixed positions so icons don't chase the pointer.
+        readonly property real baseRowWidth: slotCount * iconSize + slotCount * gap + dividerWidth
+        readonly property real rowWidth: row.width
+        function baseCenter(slot) {
+            const before = slot < appCount ? slot : slot + 1; // the divider is one extra item
+            const dividerOffset = slot < appCount ? 0 : dividerWidth - iconSize;
+            return before * (iconSize + gap) + dividerOffset + iconSize / 2;
+        }
+
+        property real pointerX: -10000
+        property real hoverStrength: 0
+        Behavior on hoverStrength {
+            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+        }
+
+        function magnification(slot) {
+            const d = Math.abs(pointerX - baseCenter(slot));
+            if (d >= reach)
+                return 1;
+            const g = Math.cos(d / reach * Math.PI / 2);
+            return 1 + (maxScale - 1) * hoverStrength * g * g;
+        }
+
+        HoverHandler {
+            // Only the glass (plus magnified icons poking above it) counts, not the empty headroom.
+            readonly property bool overDock: hovered && !content.menuOpen
+                && point.position.y >= content.headroom - content.magnifyRoom * content.hoverStrength
+            onPointChanged: {
+                if (overDock)
+                    content.pointerX = point.position.x - (window.width - content.baseRowWidth) / 2;
+            }
+            onOverDockChanged: content.hoverStrength = overDock ? 1 : 0
+        }
+
+        Row {
+            id: row
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: content.padding
+            spacing: content.gap
+
+            Repeater {
+                model: tasksModel
+                delegate: DockIcon {
+                    id: task
+                    required property int index
+                    required property var model
+                    dock: content
+                    slot: index
+                    iconSource: model.decoration
+                    label: model.AppName || model.display || ""
+                    running: model.IsLauncher !== true && model.IsStartup !== true
+                    demandsAttention: model.IsDemandingAttention === true
+
+                    onActivated: {
+                        // Launching an app bounces it; clicking a running one just focuses it.
+                        if (!running)
+                            bounce(2);
+                        window.activateTask(index);
+                    }
+                    onMenuRequested: (scenePosition) => menu.openFor(task, model, index, scenePosition)
+                }
+            }
+
+            // Divider between apps and places, with a little extra room each side.
+            Item {
+                width: content.dividerWidth
+                height: content.iconSize
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 2
+                    height: Math.round((content.iconSize + 2 * content.padding) * 0.72)
+                    radius: 1
+                    color: Qt.rgba(0.55, 0.55, 0.58, 0.55)
+                }
+            }
+
+            Repeater {
+                model: content.places
+                delegate: DockIcon {
+                    required property int index
+                    required property var modelData
+                    dock: content
+                    slot: content.appCount + index
+                    iconSource: modelData.icon
+                    label: modelData.name
+                    onActivated: {
+                        bounce(1);
+                        DockBackend.openUrl(modelData.url);
+                    }
+                }
+            }
+        }
+    }
+
+    // Right-click menu for an app, a mix of the macOS dock menu and Plasma's task manager menu:
+    //   the app's windows (active one in bold, minimized ones with a minimize icon)
+    //   desktop-file actions (New Private Window, …)
+    //   recent files, Forget Recent Files
+    //   New Window, Keep in Dock, Edit Application…
+    //   Quit
+    // Built here, shown by DockBackend as a native QMenu so it looks like every other menu.
+    QtObject {
+        id: menu
+
+        property int taskIndex: -1
+        property var task: null      // the delegate's model object
+        property var entries: []
+        property var handlers: ({})  // entry id -> function
+
+        function openFor(item, taskModel, index, scenePosition) {
+            task = taskModel;
+            taskIndex = index;
+            rebuild();
+            DockBackend.showMenu(item, scenePosition, entries);
+        }
+
+        function add(entry, run) {
+            if (run) {
+                entry.id = String(entries.length);
+                handlers[entry.id] = run;
+            }
+            entry.kind = entry.kind || "action";
+            entries.push(entry);
+        }
+
+        // A separator between sections, never two in a row or one at the top.
+        function addSeparator() {
+            if (entries.length > 0 && entries[entries.length - 1].kind !== "separator")
+                entries.push({ kind: "separator" });
+        }
+
+        function rebuild() {
+            entries = [];
+            handlers = {};
+            const launcherUrl = task.LauncherUrlWithoutIcon;
+            const running = task.IsLauncher !== true && task.IsStartup !== true;
+
+            // The app's open windows; picking one brings just that window forward.
+            for (const w of window.windowsOf(taskIndex)) {
+                add({
+                    text: w.title.length > 60 ? w.title.slice(0, 59) + "…" : w.title,
+                    bold: w.active,
+                    icon: w.minimized ? "window-minimize" : "",
+                }, () => tasksModel.requestActivate(tasksModel.makeModelIndex(w.row, w.childRow)));
+            }
+            addSeparator();
+
+            // Desktop-file actions. Remember whether the app has its own "New Window".
+            let hasOwnNewWindow = false;
+            for (const entry of DockBackend.jumpListActions(launcherUrl)) {
+                if (entry.kind === "separator") {
+                    addSeparator();
+                    continue;
+                }
+                if (/new.?window/i.test(entry.actionName) || /^new window$/i.test(entry.text))
+                    hasOwnNewWindow = true;
+                add({ text: entry.text, icon: entry.icon },
+                    () => DockBackend.runJumpListAction(entry.launcherUrl, entry.actionName));
+            }
+
+            // Recent files for this app.
+            const recent = DockBackend.recentDocuments(launcherUrl);
+            if (recent.length > 0)
+                addSeparator();
+            for (const entry of recent) {
+                if (entry.kind === "header") {
+                    add({ kind: "header", text: entry.text });
+                } else if (entry.kind === "recent") {
+                    add({ text: entry.text, icon: entry.icon },
+                        () => DockBackend.openRecentDocument(entry.launcherUrl, entry.url, entry.mimeType));
+                } else if (entry.kind === "forget") {
+                    add({ text: entry.text, icon: entry.icon },
+                        () => DockBackend.forgetRecentDocuments(entry.launcherUrl));
+                }
+            }
+
+            addSeparator();
+            if (running && task.CanLaunchNewInstance === true && !hasOwnNewWindow) {
+                add({ text: "New Window", icon: "window-new" },
+                    () => tasksModel.requestNewInstance(tasksModel.makeModelIndex(taskIndex)));
+            }
+            const pinned = task.HasLauncher === true;
+            add({ text: "Keep in Dock", checkable: true, checked: pinned },
+                () => pinned ? tasksModel.requestRemoveLauncher(launcherUrl)
+                             : tasksModel.requestAddLauncher(launcherUrl));
+            if (DockBackend.canEditApplication(launcherUrl)) {
+                add({ text: "Edit Application…", icon: "kmenuedit" },
+                    () => DockBackend.editApplication(launcherUrl));
+            }
+            if (running) {
+                addSeparator();
+                add({ text: "Quit", icon: "application-exit" },
+                    () => tasksModel.requestClose(tasksModel.makeModelIndex(taskIndex)));
+            }
+            if (entries.length > 0 && entries[entries.length - 1].kind === "separator")
+                entries.pop();
+        }
+    }
+
+    Connections {
+        target: DockBackend
+        function onMenuTriggered(id) {
+            const run = menu.handlers[id];
+            if (run)
+                run();
+        }
+    }
+}

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Liquid Dock
+Comment=A macOS-style dock with a liquid glass look
+Exec=liquid-dock
+Icon=preferences-desktop
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-StartupNotify=false
+X-KDE-autostart-phase=2
