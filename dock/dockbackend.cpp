@@ -22,6 +22,7 @@
 #include <LayerShellQt/Window>
 
 #include <QAction>
+#include <QFileInfo>
 #include <QLoggingCategory>
 #include <QMenu>
 #include <QQuickItem>
@@ -319,6 +320,29 @@ void DockBackend::forgetRecentDocuments(const QUrl &launcherUrl) const
         return;
     }
     KAStats::forgetResources(UsedResources | Agent(agentForService(service)) | Type::any() | Activity::current());
+}
+
+QUrl DockBackend::launcherUrlForDrop(const QUrl &url) const
+{
+    if (url.scheme() == QLatin1String("applications")) {
+        return KService::serviceByMenuId(url.path()) ? url : QUrl();
+    }
+    if (!url.isLocalFile()) {
+        return {};
+    }
+    const QString path = url.toLocalFile();
+    if (!path.endsWith(QLatin1String(".desktop")) || !KDesktopFile::isDesktopFile(path)) {
+        return {};
+    }
+    if (KDesktopFile(path).readType() != QLatin1String("Application")) {
+        return {}; // e.g. a link to a web page or a folder
+    }
+    // A copy of (or link to) an installed app's entry, as made by "Add to Desktop".
+    const QString storageId = QFileInfo(path).fileName();
+    if (const KService::Ptr service = KService::serviceByStorageId(storageId); service && !service->exec().isEmpty()) {
+        return QUrl(QStringLiteral("applications:") + service->storageId());
+    }
+    return QUrl::fromLocalFile(path);
 }
 
 void DockBackend::openUrl(const QUrl &url) const

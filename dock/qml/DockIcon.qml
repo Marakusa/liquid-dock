@@ -13,14 +13,32 @@ Item {
     property bool running: false
     property bool demandsAttention: false
 
+    property bool draggable: false   // can be dragged sideways to reorder
+
     signal activated()
     signal menuRequested(point scenePosition) // where the right-click happened, in window coordinates
+    signal dragStarted()
+    signal dragMoved(real sceneX)    // pointer x while dragging, in window coordinates
+    signal dragFinished()
 
     readonly property real factor: dock.magnification(slot)
     property real lift: 0 // bounce offset, pixels above the resting position
 
     width: dock.iconSize * factor
     height: dock.iconSize
+
+    // While dragging, the icon follows the pointer even as its slot moves under it. The parent
+    // is the dock's Row, which sits in window coordinates, so this is the slot's centre there.
+    readonly property bool dragging: dragHandler.active
+    readonly property real slotCenter: parent ? parent.x + x + width / 2 : 0
+    property real dragSceneX: 0
+    property real grabDelta: 0       // pointer distance from the slot centre when the drag began
+    property real dragOffset: dragging ? dragSceneX - slotCenter - grabDelta : 0
+    Behavior on dragOffset {
+        enabled: !root.dragging
+        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+    }
+    z: dragging ? 1 : 0
 
     // macOS-style bounce: hops that rise fast and slow at the top, then drop with
     // gravity-like acceleration.
@@ -52,6 +70,7 @@ Item {
         width: root.dock.iconSize * root.dock.maxScale
         height: width
         anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenterOffset: root.dragOffset
         anchors.bottom: parent.bottom
         anchors.bottomMargin: root.lift
         transformOrigin: Item.Bottom
@@ -66,8 +85,30 @@ Item {
         HoverHandler {
             id: iconHover
         }
+        // A click; dragging past the threshold cancels it, so a drag never launches the app.
         TapHandler {
             onTapped: root.activated()
+        }
+        DragHandler {
+            id: dragHandler
+            enabled: root.draggable
+            target: null
+            yAxis.enabled: false
+            onActiveChanged: {
+                if (active) {
+                    root.dragSceneX = centroid.scenePosition.x;
+                    root.grabDelta = centroid.scenePressPosition.x - root.slotCenter;
+                    root.dragStarted();
+                } else {
+                    root.dragFinished();
+                }
+            }
+            onCentroidChanged: {
+                if (active) {
+                    root.dragSceneX = centroid.scenePosition.x;
+                    root.dragMoved(root.dragSceneX);
+                }
+            }
         }
         TapHandler {
             acceptedButtons: Qt.RightButton
@@ -79,7 +120,7 @@ Item {
     QQC2.ToolTip {
         parent: iconBox
         popupType: QQC2.Popup.Window
-        visible: iconHover.hovered && root.label.length > 0 && !root.dock.menuOpen
+        visible: iconHover.hovered && root.label.length > 0 && !root.dock.menuOpen && root.dock.dragRow < 0
         text: root.label
         delay: 0
         x: (iconBox.width - implicitWidth) / 2

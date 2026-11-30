@@ -6,6 +6,7 @@
 
 #include <QColor>
 #include <QStringList>
+#include <QTimer>
 
 #include <chrono>
 
@@ -57,6 +58,7 @@ private:
         qreal hideProgress = 0;
         bool wantHidden = false;
         bool hiddenByUs = false; // we called Window::setHidden(true)
+        bool revealed = false; // shown despite an overlapping window: the pointer hit the screen edge
         std::chrono::steady_clock::time_point lastTick;
     };
 
@@ -70,6 +72,10 @@ private:
     bool overlapsDock(EffectWindow *dock) const;
     void setDockHidden(EffectWindow *dock, WindowData &data, bool hidden);
     bool isAnimating(const WindowData &data) const;
+    void slotMouseChanged(const QPointF &pos);
+    void endRevealIfPointerLeft();
+    bool atRevealEdge(EffectWindow *dock, const QPointF &pos) const;
+    bool keepsRevealed(EffectWindow *dock, const QPointF &pos) const;
     RectF glassRect(EffectWindow *w) const; // window-local
     void paintGlass(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, WindowData &info, int mask, const Region &deviceRegion, const WindowPaintData &data);
 
@@ -110,6 +116,8 @@ private:
     QStringList m_dodgeIgnore; // window captions that never hide the dock (e.g. a fake wallpaper)
     std::chrono::milliseconds m_hideDuration{280};
     bool m_dodgeCheckPending = false;
+    bool m_revealOnEdge = true; // pointer at the bottom screen edge shows a dodged dock
+    QTimer m_revealEndTimer; // hides a revealed dock again once the pointer has left it
 
     RenderView *m_currentView = nullptr;
     std::unordered_map<EffectWindow *, WindowData> m_windows;

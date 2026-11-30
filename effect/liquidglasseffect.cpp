@@ -72,6 +72,9 @@ LiquidGlassEffect::LiquidGlassEffect()
     connect(effects, &EffectsHandler::windowClosed, this, &LiquidGlassEffect::scheduleDodgeCheck);
     connect(effects, &EffectsHandler::desktopChanged, this, &LiquidGlassEffect::scheduleDodgeCheck);
     connect(effects, &EffectsHandler::stackingOrderChanged, this, &LiquidGlassEffect::scheduleDodgeCheck);
+    connect(effects, &EffectsHandler::mouseChanged, this, &LiquidGlassEffect::slotMouseChanged);
+    m_revealEndTimer.setSingleShot(true);
+    connect(&m_revealEndTimer, &QTimer::timeout, this, &LiquidGlassEffect::endRevealIfPointerLeft);
 
     const auto windows = effects->stackingOrder();
     for (EffectWindow *w : windows) {
@@ -117,6 +120,8 @@ void LiquidGlassEffect::reconfigure(ReconfigureFlags)
     m_dodgeWindows = cfg.readEntry("DodgeWindows", true);
     m_dodgeIgnore = cfg.readEntry("DodgeIgnore", QStringList());
     m_hideDuration = std::chrono::milliseconds(std::max(1, cfg.readEntry("HideDuration", 280)));
+    m_revealOnEdge = cfg.readEntry("RevealOnEdge", true);
+    m_revealEndTimer.setInterval(std::max(0, cfg.readEntry("RevealHideDelay", 400)));
 
     const auto windows = effects->stackingOrder();
     for (EffectWindow *w : windows) {
@@ -262,7 +267,7 @@ bool LiquidGlassEffect::overlapsDock(EffectWindow *dock) const
 void LiquidGlassEffect::updateDodge()
 {
     for (auto &[dock, data] : m_windows) {
-        const bool want = m_dodgeWindows && overlapsDock(dock);
+        const bool want = m_dodgeWindows && !data.revealed && overlapsDock(dock);
         if (want == data.wantHidden) {
             continue;
         }
@@ -275,6 +280,87 @@ void LiquidGlassEffect::updateDodge()
         }
         dock->addRepaintFull();
         effects->addRepaintFull();
+    }
+}
+
+// Reveal on edge: like an auto-hiding macOS dock, pushing the pointer against the bottom of the
+// screen brings back a dock that a window has hidden. It stays while the pointer is on it (or on
+// its menu) and hides again a moment after the pointer leaves.
+bool LiquidGlassEffect::atRevealEdge(EffectWindow *dock, const QPointF &pos) const
+{
+    const LogicalOutput *output = dock->screen();
+    if (!output) {
+        return false;
+    }
+    const Rect area = output->geometry();
+    return pos.x() >= area.x() && pos.x() < area.x() + area.width() && pos.y() >= area.y() + area.height() - 2;
+}
+
+bool LiquidGlassEffect::keepsRevealed(EffectWindow *dock, const QPointF &pos) const
+{
+    if (dock->frameGeometry().contains(pos) || atRevealEdge(dock, pos)) {
+        return true;
+    }
+    // The dock's own popups. Its right-click menu keeps it up while open; its tooltips only while
+    // the pointer is on them (they linger briefly after the pointer leaves an icon). KWin can't
+    // tell a menu from a tooltip on Wayland, so a menu is a popup taller than one line of text.
+    const auto windows = effects->stackingOrder();
+    for (EffectWindow *w : windows) {
+        if (w->isDeleted() || !(w->isPopupMenu() || w->isPopupWindow()) || w->transientFor() != dock) {
+            continue;
+        }
+        const RectF frame = w->frameGeometry();
+        if (frame.height() >= 48 || frame.adjusted(-24, -24, 24, 24).contains(pos)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void LiquidGlassEffect::slotMouseChanged(const QPointF &pos)
+{
+    if (!m_dodgeWindows || !m_revealOnEdge) {
+        return;
+    }
+    for (auto &[dock, data] : m_windows) {
+        if (!data.revealed) {
+            if (data.wantHidden && atRevealEdge(dock, pos)) {
+                qCDebug(LIQUIDGLASS) << "revealing" << dock->caption() << "at" << pos;
+                data.revealed = true;
+                m_revealEndTimer.stop();
+                scheduleDodgeCheck();
+            }
+        } else if (keepsRevealed(dock, pos)) {
+            m_revealEndTimer.stop();
+        } else if (!m_revealEndTimer.isActive()) {
+            m_revealEndTimer.start();
+        }
+    }
+}
+
+void LiquidGlassEffect::endRevealIfPointerLeft()
+{
+    const QPointF pos = effects->cursorPos();
+    bool changed = false;
+    bool stillRevealed = false;
+    for (auto &[dock, data] : m_windows) {
+        if (!data.revealed) {
+            continue;
+        }
+        if (keepsRevealed(dock, pos)) {
+            stillRevealed = true;
+        } else {
+            data.revealed = false;
+            changed = true;
+        }
+    }
+    if (changed) {
+        scheduleDodgeCheck();
+    }
+    // Kept only by a popup (menu, fading tooltip) while the pointer is elsewhere: check again
+    // later rather than wait for the pointer to move.
+    if (stillRevealed && !m_revealEndTimer.isActive()) {
+        m_revealEndTimer.start();
     }
 }
 

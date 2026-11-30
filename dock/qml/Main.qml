@@ -26,7 +26,9 @@ Window {
     LayerShell.Window.anchors: LayerShell.Window.AnchorBottom
     LayerShell.Window.layer: LayerShell.Window.LayerTop
     LayerShell.Window.exclusionZone: -1
-    LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityOnDemand
+    // Like Plasma's panels, clicking the dock never takes focus from the active window; otherwise
+    // clicking a focused app's icon couldn't tell it was focused (and minimize it).
+    LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
 
     Component.onCompleted: {
         DockBackend.setLayerMargins(window, 0, 0, 0, content.edgeGap);
@@ -99,10 +101,24 @@ Window {
         return tasksModel.data(parent, roles.IsWindow) === true ? [describe(-1)] : [];
     }
 
-    // Clicking an app's icon: all of its windows come forward, minimized ones included, with
-    // the one used last on top and focused. Plasma's model ignores activating a whole group,
-    // so the windows are activated one by one, oldest first.
+    // Clicking an app's icon. If one of its windows is focused, the app is minimized (all its
+    // windows, like Plasma's taskbar). Otherwise its windows come forward; launchers launch.
     function activateTask(row) {
+        const windows = windowsOf(row);
+        if (windows.some(w => w.active)) {
+            for (const w of windows) {
+                if (!w.minimized)
+                    tasksModel.requestToggleMinimized(tasksModel.makeModelIndex(w.row, w.childRow));
+            }
+            return;
+        }
+        raiseTask(row);
+    }
+
+    // Brings all of an app's windows forward, minimized ones included, with the one used last
+    // on top and focused. Plasma's model ignores activating a whole group, so the windows are
+    // activated one by one, oldest first. For a launcher this launches the app.
+    function raiseTask(row) {
         const windows = windowsOf(row);
         if (windows.length <= 1) {
             tasksModel.requestActivate(tasksModel.makeModelIndex(row));
@@ -157,6 +173,37 @@ Window {
             NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
         }
 
+        // Window x to the unmagnified layout of baseCenter(), and the slot nearest to it
+        // (apps only, or any slot including the places). -1 if too far from every icon.
+        function toBase(windowX) {
+            return windowX - (window.width - baseRowWidth) / 2;
+        }
+        function nearestSlot(baseX, appsOnly) {
+            const count = appsOnly ? appCount : slotCount;
+            let best = -1;
+            let bestDistance = (iconSize + gap) / 2;
+            for (let s = 0; s < count; ++s) {
+                const d = Math.abs(baseX - baseCenter(s));
+                if (d <= bestDistance || appsOnly && best < 0) {
+                    best = s;
+                    bestDistance = d;
+                }
+            }
+            return best;
+        }
+
+        // Reordering by dragging an app icon: the model is reordered live as the pointer passes
+        // other icons, and the new order is saved when the drag ends.
+        property int dragRow: -1
+        function dragTo(windowX) {
+            if (dragRow < 0)
+                return;
+            pointerX = toBase(windowX);
+            const target = nearestSlot(pointerX, true);
+            if (target >= 0 && target !== dragRow && tasksModel.move(dragRow, target))
+                dragRow = target;
+        }
+
         function magnification(slot) {
             const d = Math.abs(pointerX - baseCenter(slot));
             if (d >= reach)
@@ -173,7 +220,111 @@ Window {
                 if (overDock)
                     content.pointerX = point.position.x - (window.width - content.baseRowWidth) / 2;
             }
-            onOverDockChanged: content.hoverStrength = overDock ? 1 : 0
+            onOverDockChanged: content.hoverStrength = overDock || content.dragRow >= 0 ? 1 : 0
+        }
+
+        // Things dragged from Dolphin, the desktop etc.:
+        // - app shortcuts (.desktop files) are pinned where they're dropped;
+        // - other files: holding one over a running app's icon for a second brings the app
+        //   forward, so the file can be dropped into one of its windows, and dropping it on an
+        //   app's icon opens it with that app.
+        DropArea {
+            id: fileDrop
+            anchors.fill: parent
+            property int slot: -1
+            property var launchers: [] // launcher URLs while dragging app shortcuts, else empty
+
+            function isApp(s) {
+                return s >= 0 && s < content.appCount;
+            }
+            // Where a pinned shortcut goes: before the first app icon right of the pointer.
+            function insertIndex() {
+                let i = 0;
+                while (i < content.appCount && content.baseCenter(i) < content.pointerX)
+                    ++i;
+                return i;
+            }
+            function update(drag) {
+                content.pointerX = content.toBase(drag.x);
+                if (launchers.length > 0) {
+                    drag.accepted = true;
+                    return;
+                }
+                const s = content.nearestSlot(content.pointerX, false);
+                if (s !== slot) {
+                    slot = s;
+                    springTimer.restart();
+                }
+                drag.accepted = isApp(slot); // places don't take drops (yet)
+            }
+            function reset() {
+                springTimer.stop();
+                slot = -1;
+                launchers = [];
+                content.hoverStrength = 0;
+            }
+            function rowOfLauncher(url) {
+                for (let r = 0; r < tasksModel.count; ++r) {
+                    const u = tasksModel.data(tasksModel.makeModelIndex(r), TaskManager.AbstractTasksModel.LauncherUrlWithoutIcon);
+                    if (String(u) === String(url))
+                        return r;
+                }
+                return -1;
+            }
+            function pin(urls, at) {
+                for (const url of urls) {
+                    if (tasksModel.launcherPosition(url) >= 0 || !tasksModel.requestAddLauncher(url))
+                        continue; // already in the dock
+                    const r = rowOfLauncher(url);
+                    if (r >= 0) {
+                        tasksModel.move(r, r < at ? at - 1 : at);
+                        at = (r < at ? at - 1 : at) + 1;
+                    }
+                }
+                tasksModel.syncLaunchers();
+            }
+
+            onEntered: (drag) => {
+                if (!drag.hasUrls) {
+                    drag.accepted = false;
+                    return;
+                }
+                const found = drag.urls.map(u => DockBackend.launcherUrlForDrop(u));
+                launchers = found.every(u => String(u) !== "") ? found : [];
+                content.hoverStrength = 1; // hover handlers get nothing during a drag
+                update(drag);
+            }
+            onPositionChanged: (drag) => update(drag)
+            onExited: reset()
+            onDropped: (drop) => {
+                const s = slot;
+                const shortcuts = launchers;
+                const at = insertIndex();
+                reset();
+                if (shortcuts.length > 0) {
+                    pin(shortcuts, at);
+                    // Never a move: the source would delete the shortcut.
+                    drop.accept(drop.supportedActions & Qt.LinkAction ? Qt.LinkAction : Qt.CopyAction);
+                    return;
+                }
+                if (!isApp(s) || !drop.hasUrls)
+                    return;
+                const icon = appIcons.itemAt(s);
+                if (icon && !icon.running)
+                    icon.bounce(2);
+                tasksModel.requestOpenUrls(tasksModel.makeModelIndex(s), drop.urls);
+                drop.accept(Qt.CopyAction);
+            }
+
+            Timer {
+                id: springTimer
+                interval: 1000
+                onTriggered: {
+                    const icon = appIcons.itemAt(fileDrop.slot);
+                    if (fileDrop.isApp(fileDrop.slot) && icon && icon.running)
+                        window.raiseTask(fileDrop.slot);
+                }
+            }
         }
 
         Row {
@@ -182,8 +333,16 @@ Window {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: content.padding
             spacing: content.gap
+            // Neighbours slide aside while an icon is dragged. Only then: magnification also
+            // moves icons, and that must follow the pointer without lag.
+            move: content.dragRow >= 0 ? slide : null
+            Transition {
+                id: slide
+                NumberAnimation { properties: "x"; duration: 160; easing.type: Easing.OutCubic }
+            }
 
             Repeater {
+                id: appIcons
                 model: tasksModel
                 delegate: DockIcon {
                     id: task
@@ -195,9 +354,16 @@ Window {
                     label: model.AppName || model.display || ""
                     running: model.IsLauncher !== true && model.IsStartup !== true
                     demandsAttention: model.IsDemandingAttention === true
+                    draggable: true
 
+                    onDragStarted: content.dragRow = index
+                    onDragMoved: (sceneX) => content.dragTo(sceneX)
+                    onDragFinished: {
+                        content.dragRow = -1;
+                        tasksModel.syncLaunchers(); // saves the new order of pinned apps
+                    }
                     onActivated: {
-                        // Launching an app bounces it; clicking a running one just focuses it.
+                        // Launching an app bounces it; clicking a running one focuses or minimizes it.
                         if (!running)
                             bounce(2);
                         window.activateTask(index);

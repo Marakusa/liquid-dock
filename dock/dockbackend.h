@@ -55,6 +55,12 @@ public:
     Q_INVOKABLE void openRecentDocument(const QUrl &launcherUrl, const QUrl &url, const QString &mimeType) const;
     Q_INVOKABLE void forgetRecentDocuments(const QUrl &launcherUrl) const;
 
+    /// For something dropped on the dock: the launcher URL to pin if it is an app shortcut (a
+    /// .desktop file of type Application, or an applications: URL), else an empty URL.
+    /// Shortcuts to installed apps become applications: URLs, so the pin survives deleting the
+    /// shortcut; custom shortcuts are pinned as the file itself.
+    Q_INVOKABLE QUrl launcherUrlForDrop(const QUrl &url) const;
+
     /// Opens a file, folder or KIO URL (trash:/) with its default app.
     Q_INVOKABLE void openUrl(const QUrl &url) const;
 

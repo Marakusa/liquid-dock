@@ -4,12 +4,17 @@ A macOS-style dock for KDE Plasma 6 on Wayland, with a "liquid glass" look. Two 
 
 - **`effect/`: the `liquidglass` KWin effect.** It draws the glass behind the dock: a mostly
   clear squircle slab whose rim refracts the wallpaper, with a thin specular edge. It also slides
-  the dock away while a window overlaps it. Wayland apps can't see what's behind them, so this
+  the dock away while a window overlaps it, and brings it back while the pointer is at the bottom
+  screen edge or on the dock. Wayland apps can't see what's behind them, so this
   part has to live in the compositor.
 - **`dock/`: the dock app (`liquid-dock`, C++ and QML).** It uses Plasma's task manager model,
   so it works with real apps:
   - pinned apps, then running apps that aren't pinned, then Downloads and Trash;
-  - click to launch (the icon bounces) or to bring the app's windows forward;
+  - click to launch (the icon bounces), to bring the app's windows forward, or, if the app is
+    focused, to minimize it;
+  - drag icons sideways to reorder them; hold a dragged file over a running app's icon to bring
+    it forward, or drop the file on an icon to open it with that app; drop an app shortcut
+    (a `.desktop` file, e.g. from the desktop) to pin that app where it's dropped;
   - running-app dots, magnification on hover, the app name as a tooltip;
   - a right-click menu: the app's windows, its desktop actions (New Private Window, …), recent
     files with Forget Recent Files, New Window, Keep in Dock, Edit Application… and Quit.
@@ -90,6 +95,8 @@ Optional, in `~/.config/kwinrc`, group `[Effect-liquidglass]`. Reload with
 | `DodgeWindows` | true | Hide the dock while a normal window overlaps it |
 | `DodgeIgnore` | *(empty)* | Window titles that never hide the dock |
 | `HideDuration` | 280 | Hide/show animation length in ms |
+| `RevealOnEdge` | true | Pointer at the bottom screen edge shows a hidden dock until the pointer leaves it |
+| `RevealHideDelay` | 400 | How long after the pointer leaves a revealed dock it hides again, in ms |
 
 `ShapeInsetTop` must match the dock's `headroom` in `dock/qml/Main.qml`.
 
