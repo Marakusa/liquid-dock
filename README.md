@@ -1,4 +1,6 @@
-# Liquid Dock
+# Liquid Dock (KDE)
+
+<img width="2025" height="123" alt="image" src="https://github.com/user-attachments/assets/108038d6-71d1-43d6-99c6-8200363f7c23" />
 
 A macOS-style dock for KDE Plasma 6 on Wayland, with a "liquid glass" look. Two parts:
 
