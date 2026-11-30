@@ -12,10 +12,12 @@
 #include "core/renderviewport.h"
 #include "effect/effecthandler.h"
 #include "effect/effectwindow.h"
+#include "input.h"
 #include "opengl/eglcontext.h"
 #include "scene/backgroundeffectitem.h"
 #include "scene/windowitem.h"
 #include "window.h"
+#include "workspace.h"
 
 #include <KConfigGroup>
 #include <KSharedConfig>
@@ -122,6 +124,8 @@ void LiquidGlassEffect::reconfigure(ReconfigureFlags)
     m_hideDuration = std::chrono::milliseconds(std::max(1, cfg.readEntry("HideDuration", 280)));
     m_revealOnEdge = cfg.readEntry("RevealOnEdge", true);
     m_revealEndTimer.setInterval(std::max(0, cfg.readEntry("RevealHideDelay", 400)));
+    m_fillOnMaximize = cfg.readEntry("FillOnMaximize", true);
+    m_fillGap = std::max(0.0, cfg.readEntry("FillGap", 0.0));
 
     const auto windows = effects->stackingOrder();
     for (EffectWindow *w : windows) {
@@ -190,6 +194,16 @@ void LiquidGlassEffect::slotWindowAdded(EffectWindow *w)
         connect(window, &Window::captionChanged, this, [this, w]() {
             updateWindow(w);
         });
+        connect(window, &Window::maximizedAboutToChange, this, [this, window](MaximizeMode mode) {
+            slotMaximizeAboutToChange(window, mode);
+        });
+        // Moved or resized by hand: no longer "filled", so maximizing it fills it again.
+        connect(window, &Window::interactiveMoveResizeFinished, this, [this, window]() {
+            m_filled.erase(window);
+        });
+        connect(window, &Window::closed, this, [this, window]() {
+            m_filled.erase(window);
+        });
     }
     if (w->isDock()) {
         qCDebug(LIQUIDGLASS) << "dock window added: caption" << w->caption() << "class" << w->windowClass();
@@ -213,6 +227,86 @@ void LiquidGlassEffect::slotViewRemoved(RenderView *view)
     for (auto &[window, data] : m_windows) {
         data.render.erase(view);
     }
+}
+
+// ---- Maximize above the dock -----------------------------------------------------------------
+//
+// Like the green button on macOS: maximizing a window (title bar button, double-click, shortcut)
+// makes it fill the screen above the dock instead, so the dock stays in view. The window isn't
+// really maximized, so it keeps its rounded corners and shadow, and maximizing it again puts it
+// back where it was. With Ctrl held it's a real maximize: the window covers the dock, which then
+// hides.
+//
+// Effects can't veto a maximize, so it's undone right after KWin starts it. Both changes happen
+// before KWin sends the app its next configure (they're batched), so the app only sees the end
+// result.
+
+RectF LiquidGlassEffect::fillArea(Window *window) const
+{
+    LogicalOutput *output = window->output();
+    if (!output) {
+        return RectF();
+    }
+    RectF area = workspace()->clientArea(MaximizeArea, window, output);
+    bool found = false;
+    for (const auto &[dock, data] : m_windows) {
+        if (!dock->isDock() || dock->screen() != output) {
+            continue;
+        }
+        const qreal glassTop = dock->frameGeometry().y() + glassRect(dock).y();
+        if (glassTop - m_fillGap < area.y() + area.height()) {
+            area.setHeight(glassTop - m_fillGap - area.y());
+            found = true;
+        }
+    }
+    return found && area.height() > 100 ? area : RectF();
+}
+
+void LiquidGlassEffect::slotMaximizeAboutToChange(Window *window, MaximizeMode mode)
+{
+    if (!m_fillOnMaximize || m_adjustingMaximize || mode != MaximizeFull
+        || window->requestedMaximizeMode() == MaximizeFull || !window->isNormalWindow()) {
+        return;
+    }
+    // Let KWin finish this maximize first (it also records the geometry to restore).
+    QPointer<Window> guard(window);
+    QTimer::singleShot(0, this, [this, guard]() {
+        if (guard) {
+            fillOrRestore(guard);
+        }
+    });
+}
+
+void LiquidGlassEffect::fillOrRestore(Window *window)
+{
+    if (window->requestedMaximizeMode() != MaximizeFull || window->isDeleted()) {
+        return;
+    }
+    const auto filled = m_filled.find(window);
+    if (input()->keyboardModifiers() & Qt::ControlModifier) {
+        // A real maximize. From a filled window, un-maximizing goes back to before the fill.
+        if (filled != m_filled.end()) {
+            window->setGeometryRestore(filled->second);
+            m_filled.erase(filled);
+        }
+        return;
+    }
+    RectF target;
+    if (filled != m_filled.end()) {
+        target = filled->second; // maximizing a filled window un-fills it
+        m_filled.erase(filled);
+    } else {
+        target = fillArea(window);
+        if (target.isEmpty()) {
+            return; // no dock on this screen: keep the real maximize
+        }
+        m_filled[window] = window->geometryRestore();
+    }
+    qCDebug(LIQUIDGLASS) << "maximize of" << window->caption() << "->" << target;
+    m_adjustingMaximize = true;
+    window->maximize(MaximizeRestore);
+    window->moveResize(target);
+    m_adjustingMaximize = false;
 }
 
 // ---- Dodge windows -------------------------------------------------------------------------

@@ -17,6 +17,7 @@ namespace KWin
 {
 
 class BackgroundEffectItem;
+class Window;
 
 class LiquidGlassEffect : public Effect
 {
@@ -77,6 +78,9 @@ private:
     bool atRevealEdge(EffectWindow *dock, const QPointF &pos) const;
     bool keepsRevealed(EffectWindow *dock, const QPointF &pos) const;
     RectF glassRect(EffectWindow *w) const; // window-local
+    void slotMaximizeAboutToChange(Window *window, MaximizeMode mode);
+    void fillOrRestore(Window *window);
+    RectF fillArea(Window *window) const;
     void paintGlass(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, WindowData &info, int mask, const Region &deviceRegion, const WindowPaintData &data);
 
     std::unique_ptr<GLShader> m_shader;
@@ -118,6 +122,13 @@ private:
     bool m_dodgeCheckPending = false;
     bool m_revealOnEdge = true; // pointer at the bottom screen edge shows a dodged dock
     QTimer m_revealEndTimer; // hides a revealed dock again once the pointer has left it
+
+    // Maximize above the dock: a plain maximize makes the window fill the area above the dock
+    // instead (not maximized, so it keeps its corners and shadow); Ctrl held = a real maximize.
+    bool m_fillOnMaximize = true;
+    qreal m_fillGap = 0; // space between a filled window and the dock's glass
+    bool m_adjustingMaximize = false;
+    std::unordered_map<Window *, RectF> m_filled; // window filled by us -> geometry to go back to
 
     RenderView *m_currentView = nullptr;
     std::unordered_map<EffectWindow *, WindowData> m_windows;
