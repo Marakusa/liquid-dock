@@ -369,6 +369,28 @@ Window {
                         window.activateTask(index);
                     }
                     onMenuRequested: (scenePosition) => menu.openFor(task, model, index, scenePosition)
+
+                    // Tell KWin where this app's icon is, so minimizing any of its windows (from
+                    // the dock or a title bar) animates into the icon, e.g. with Magic Lamp.
+                    // Without it, KWin animates towards the pointer. On Wayland the model takes
+                    // the position from this item within the dock's surface, so it has to be
+                    // sent again whenever the icon moves in the surface or the surface resizes.
+                    // Throttled, since magnification moves icons every frame.
+                    function publishGeometry() {
+                        if (!running)
+                            return;
+                        const p = task.mapToGlobal(0, 0);
+                        tasksModel.requestPublishDelegateGeometry(tasksModel.makeModelIndex(index),
+                                                                  Qt.rect(p.x, p.y, width, height), task);
+                    }
+                    readonly property var geometryKey: [index, x, width, window.width, running, model.ChildCount]
+                    onGeometryKeyChanged: if (!publishTimer.running) publishTimer.start()
+                    Component.onCompleted: publishTimer.start()
+                    Timer {
+                        id: publishTimer
+                        interval: 100
+                        onTriggered: task.publishGeometry()
+                    }
                 }
             }
 
