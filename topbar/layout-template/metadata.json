@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/LayoutTemplate",
+    "KPlugin": {
+        "Description": "macOS-style top bar: app menus, status icons, Control Center, clock and notifications",
+        "EnabledByDefault": true,
+        "Id": "org.kde.liquidshell.topbarPanel",
+        "License": "GPL-2.0-or-later",
+        "Name": "Liquid Shell Top Bar"
+    },
+    "X-Plasma-ContainmentCategories": [
+        "panel"
+    ],
+    "X-Plasma-Shell": "plasmashell"
+}

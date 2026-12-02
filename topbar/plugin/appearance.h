@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+
+#include <QColor>
+#include <QObject>
+#include <QtQmlIntegration>
+
+// The colours the bar and its popups use (dark style only), and whether the liquidglass KWin
+// effect is there to draw the popups' glass.
+class Appearance : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    // Text and symbols: main, secondary, faint.
+    Q_PROPERTY(QColor foreground READ foreground NOTIFY changed)
+    Q_PROPERTY(QColor secondary READ secondary NOTIFY changed)
+    Q_PROPERTY(QColor tertiary READ tertiary NOTIFY changed)
+    Q_PROPERTY(QColor accent READ accent NOTIFY changed)
+    // Hover and pressed highlights, separators, the fill of tiles and inactive controls.
+    Q_PROPERTY(QColor hover READ hover NOTIFY changed)
+    Q_PROPERTY(QColor separator READ separator NOTIFY changed)
+    Q_PROPERTY(QColor tile READ tile NOTIFY changed)
+    Q_PROPERTY(QColor control READ control NOTIFY changed)
+    // The glass tint for the effect, "r,g,b,a", and a plain fill for when there's no glass.
+    Q_PROPERTY(QString glassTint READ glassTint NOTIFY changed)
+    Q_PROPERTY(QColor fallbackFill READ fallbackFill NOTIFY changed)
+    Q_PROPERTY(bool glassAvailable READ glassAvailable NOTIFY glassAvailableChanged)
+
+public:
+    explicit Appearance(QObject *parent = nullptr);
+
+    QColor foreground() const;
+    QColor secondary() const;
+    QColor tertiary() const;
+    QColor accent() const;
+    QColor hover() const;
+    QColor separator() const;
+    QColor tile() const;
+    QColor control() const;
+    QString glassTint() const;
+    QColor fallbackFill() const;
+    bool glassAvailable() const
+    {
+        return m_glassAvailable;
+    }
+
+    // Asks KWin again whether the glass effect is loaded (e.g. when a popup opens).
+    Q_INVOKABLE void checkGlass();
+
+Q_SIGNALS:
+    void changed(); // never emitted: the colours are fixed
+    void glassAvailableChanged();
+
+private:
+    bool m_glassAvailable = false;
+};

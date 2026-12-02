@@ -1,8 +1,9 @@
-# Liquid Dock (KDE)
+# Liquid Shell (KDE)
 
 <img width="2025" height="123" alt="image" src="https://github.com/user-attachments/assets/108038d6-71d1-43d6-99c6-8200363f7c23" />
 
-A macOS-style dock for KDE Plasma 6 on Wayland, with a "liquid glass" look. Two parts:
+A macOS-style desktop for KDE Plasma 6 on Wayland: a dock with a "liquid glass" look and a
+transparent top bar. Three parts:
 
 - **`effect/`: the `liquidglass` KWin effect.** It draws the glass behind the dock: a mostly
   clear squircle slab whose rim refracts the wallpaper, with a thin specular edge. It also slides
@@ -26,6 +27,28 @@ A macOS-style dock for KDE Plasma 6 on Wayland, with a "liquid glass" look. Two 
     minimized from the title bar;
   - a right-click menu: the app's windows, its desktop actions (New Private Window, …), recent
     files with Forget Recent Files, New Window, Keep in Dock, Edit Application… and Quit.
+- **`topbar/`: the top bar (a Plasma panel, QML and C++).** The panel's containment is ours, so
+  Plasma draws no panel background: the bar is a black gradient (30 % → clear) with white text
+  and icons, and windows still stop below it like under any panel. On it:
+  - the distribution's logo menu: About This PC, your favourite apps, an Applications submenu
+    with every app by category (right-click an app to add it to or remove it from Favorites;
+    they're kept in `~/.config/liquidshellrc`), System Settings…, App Store…, Sleep, Restart…,
+    Shut Down…, Lock Screen, Log Out…. The Meta (Windows) key and Alt+F1 open it, as they would Plasma's launcher. A Kickoff or
+    other launcher widget in a panel takes those keys instead, so remove it;
+  - the active app's name (none on the desktop) and its menus (File, Edit, …), read over D-Bus like Plasma's Global
+    Menu; slide across the bar to switch menus, or use the arrow keys;
+  - status icons with popups: system updates from cachy-update/arch-update (a dot when some are waiting, with
+    Update Now; the bar also checks hourly), Bluetooth, sound (volume, output device) and network (Wi-Fi
+    networks or Ethernet);
+  - the Control Center: network, Bluetooth and Do Not Disturb toggles, display brightness,
+    volume, and what's playing;
+  - the clock; clicking it opens Notification Center (notification history and a calendar);
+  - notifications: Plasma's own Notifications widget, which the bar adds to itself and keeps
+    hidden. Its popups show at the top right as usual.
+
+  The bar is styled for dark mode only. Its popups are liquid glass with squircle corners, more
+  frosted than the dock, and fade and drop in; without the effect they get a plain dark
+  background. App menus use your widget style.
 
 Built and tested against KWin 6.8.3 / Qt 6.12.
 
@@ -50,8 +73,15 @@ To start the dock at login:
 cp /usr/share/applications/org.kde.liquiddock.desktop ~/.config/autostart/
 ```
 
-The effect is enabled by default once installed and only applies to `liquid-dock`'s window, so
-it needs no configuration. Only one dock runs per session; launching it again does nothing.
+The effect is enabled by default once installed and only applies to `liquid-dock`'s window and
+windows that ask for glass in their title (the top bar's popups), so it needs no configuration.
+After reinstalling it, log out and back in so KWin loads the new version. Only one dock runs per session; launching it again does nothing.
+
+To use the top bar, restart Plasma so it finds the new panel
+(`systemctl --user restart plasma-plasmashell`), then right-click the desktop → **Add Panel →
+Liquid Shell Top Bar**. Then remove your old top panel. The bar turns on Plasma's app-menu export
+(`[Appmenu Style] Style=Widget` in `kdeglobals`) the first time it runs; apps started before
+that show their menus after a restart.
 
 **After every KWin update, rebuild and reinstall the effect.** KWin's effect API isn't stable,
 and KWin won't load an effect built for another version (the dock then has no glass).
@@ -74,7 +104,8 @@ Pinned apps are kept in `~/.config/liquid-dock/liquid-dock.conf`.
 ```
 
 This opens a nested KWin in a window, with the effect loaded from `build/` (nothing installed),
-a wallpaper and the dock. It has its own D-Bus session and config directory
+a wallpaper and the dock. With `LIQUIDSHELL_PLASMA=1` it also runs a `plasmashell` with only
+the top bar, loaded from `build/`. It has its own D-Bus session and config directory
 (`demo/state/config`), so apps launched from the dock open inside the demo. App data
 (`~/.local/share`) is shared with your session. `DEMO_WIDTH` / `DEMO_HEIGHT` set the screen
 size; delete `demo/state/` to reset it.
@@ -108,8 +139,16 @@ Optional, in `~/.config/kwinrc`, group `[Effect-liquidglass]`. Reload with
 | `FillOnMaximize` | true | Maximizing a window fills the area above the dock instead (Ctrl held: real maximize) |
 | `FillGap` | 0 | Space between a filled window and the dock, in px |
 | `FillAnimationDuration` | 150 | Length of the fill animation in ms (0 = none) |
+| `PopupAnimationDuration` | 200 | Open/close animation of glass popups, in ms |
+| `NotificationAnimationDuration` | 420 | Slide animation of glass notification windows, in ms |
 
 `ShapeInsetTop` must match the dock's `headroom` in `dock/qml/Main.qml`.
+
+Other windows can ask for glass with their title, so each can have its own look:
+`liquidglass;radius=18;squircle=4;bezel=10;refraction=5;aberration=0.03;blur=1.5;saturation=1.6;highlight=0.4;insettop=6;tint=28,28,30,120;anim=popup`.
+Keys left out get popup-style defaults; `anim` is `popup` or `notification`. Anything after the
+first space is ignored. Ask KWin's blur for the same window too (`KWindowEffects::enableBlurBehind`)
+for a frosted backdrop: the glass is drawn over it.
 
 ## Files
 
@@ -120,6 +159,16 @@ Optional, in `~/.config/kwinrc`, group `[Effect-liquidglass]`. Reload with
 | `dock/dockbackend.*` | Desktop actions, recent files, opening URLs, layer-shell margins and input region |
 | `dock/qml/Main.qml` | Dock window, task model, layout, magnification, click handling, menu |
 | `dock/qml/DockIcon.qml` | One icon: magnification, bounce, running dot, tooltip |
+| `topbar/main.qml` | The bar: gradient, active window, Do Not Disturb, layout |
+| `topbar/AppMenuBar.qml` | Logo menu, app name, app menu buttons |
+| `topbar/*Button.qml` | Status icons, Control Center and their popups |
+| `topbar/Clock.qml` | Clock, Notification Center and calendar |
+| `topbar/NotificationCard.qml` | One notification in Notification Center |
+| `topbar/Popup*.qml` | Popup window and its controls (switch, slider, rows) |
+| `topbar/plugin/` | C++ for the bar: app menus over D-Bus (`appmenu`), apps and favorites (`applications`), colours and glass check (`appearance`), updates, blur, system actions |
+| `topbar/launcher/` | Hidden widget the bar adds to itself so the Meta key opens the logo menu |
+| `topbar/icons/` | The bar's symbols |
+| `topbar/layout-template/` | The Add Panel entry |
 | `demo/` | Nested test session |
 
 ## Known limitations
@@ -135,3 +184,8 @@ Optional, in `~/.config/kwinrc`, group `[Effect-liquidglass]`. Reload with
 - Glass is skipped while the window is being scaled (open/close animations, overview).
 - Dodging is done by the compositor: the dock app isn't told it was hidden.
 - Colours are clamped to SDR.
+- Top bar: apps that don't export their menus over D-Bus (most GTK, Electron and Firefox on
+  Wayland) show only their name.
+- Top bar: Plasma's network, sound, Bluetooth, brightness, media and notification modules
+  aren't stable APIs, so a Plasma update can break a popup. Check after Plasma updates.
+- Top bar: there's no battery item yet, and no third-party tray icons (Discord, Steam, …).

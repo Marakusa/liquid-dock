@@ -2,6 +2,7 @@
 #pragma once
 
 #include "effect/effect.h"
+#include "effect/effectwindow.h"
 #include "effect/offscreeneffect.h"
 #include "opengl/glutils.h"
 
@@ -12,6 +13,7 @@
 #include <chrono>
 
 #include <memory>
+#include <optional>
 #include <unordered_map>
 
 namespace KWin
@@ -39,13 +41,41 @@ public:
     bool drawWindow(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, int mask, const Region &deviceRegion, WindowPaintData &data) override;
     bool isActive() const override;
 
-    // Run just before the built-in blur (20) so we own the backdrop of our windows.
+    // Run just after the built-in blur (20): a window that also asks for blur (the top bar's
+    // popups) gets its frosted backdrop first, and our glass refracts that. The dock asks for no
+    // blur, so it sees the plain backdrop.
     int requestedEffectChainPosition() const override
     {
-        return 19;
+        return 21;
     }
 
 private:
+    using Clock = std::chrono::steady_clock;
+
+    // How one window's glass looks and behaves. The dock's comes from the config; any other
+    // window can ask for glass with a title like "liquidglass;radius=16;tint=30,30,32,120;anim=popup"
+    // (see styleFromCaption()).
+    struct GlassStyle
+    {
+        qreal radius = 46; // <= 0: fully rounded ends (pill)
+        qreal squircle = 3; // corner superellipse exponent; 2 = circular
+        qreal bezel = 18;
+        qreal refraction = 12;
+        qreal aberration = 0.12;
+        qreal blurRadius = 1.0;
+        qreal saturation = 1.08;
+        QColor tint = QColor(255, 255, 255, 10);
+        qreal highlight = 0.3;
+        qreal insetTop = 0; // transparent strip at the top that isn't glass
+        qreal insetBottom = 0; // transparent strip at the bottom that isn't glass
+        enum class Animation {
+            None,
+            Popup, // fades in and drops a few pixels into place; fades out
+            Notification, // slides in from the right; slides out; glides to new positions
+        } animation = Animation::None;
+        bool dock = false; // hides when windows overlap it, and maximized windows stop above it
+    };
+
     struct RenderData
     {
         std::unique_ptr<GLTexture> texture; // unmodified backdrop behind the window, device pixels
@@ -63,9 +93,29 @@ private:
         bool hiddenByUs = false; // we called Window::setHidden(true)
         bool revealed = false; // shown despite an overlapping window: the pointer hit the screen edge
         std::chrono::steady_clock::time_point lastTick;
+
+        GlassStyle style;
+
+        // Open, close and move animations (styles with an animation).
+        Clock::time_point added;
+        bool appearing = false;
+        Clock::time_point appearStart;
+        bool closing = false;
+        Clock::time_point closeStart;
+        EffectWindowDeletedRef deletedRef; // keeps a closed window around while it animates out
+        bool moving = false;
+        QPointF moveFrom; // offset from the new position at the start of the move
+        Clock::time_point moveStart;
     };
 
-    bool matches(EffectWindow *w) const;
+    // The style for a window, or nothing if it gets no glass.
+    std::optional<GlassStyle> styleFor(EffectWindow *w) const;
+    static std::optional<GlassStyle> styleFromCaption(const QString &caption);
+    void slotWindowClosed(EffectWindow *w);
+    void windowMoved(EffectWindow *w, const RectF &oldGeometry);
+    bool animating(const WindowData &data, Clock::time_point now) const;
+    // Offset and opacity of a window's open/close/move animation right now.
+    void animationState(EffectWindow *w, const WindowData &data, Clock::time_point now, QPointF *offset, qreal *opacity) const;
     void updateWindow(EffectWindow *w);
     void slotWindowAdded(EffectWindow *w);
     void slotWindowDeleted(EffectWindow *w);
@@ -79,7 +129,7 @@ private:
     void endRevealIfPointerLeft();
     bool atRevealEdge(EffectWindow *dock, const QPointF &pos) const;
     bool keepsRevealed(EffectWindow *dock, const QPointF &pos) const;
-    RectF glassRect(EffectWindow *w) const; // window-local
+    static RectF glassRect(EffectWindow *w, const GlassStyle &style); // window-local
     void slotMaximizeAboutToChange(Window *window, MaximizeMode mode);
     void fillOrRestore(Window *window);
     RectF fillArea(Window *window) const;
@@ -109,17 +159,9 @@ private:
     QString m_matchCaption;
     QString m_matchClass;
     QString m_matchDockClass;
-    qreal m_cornerRadius = 46; // <= 0: fully rounded ends (pill)
-    qreal m_squircle = 3; // corner superellipse exponent; 2 = circular, ~4-5 = macOS-like continuous corners
-    qreal m_bezelWidth = 18;
-    qreal m_refraction = 12;
-    qreal m_aberration = 0.12;
-    qreal m_blurRadius = 1.0;
-    qreal m_saturation = 1.08;
-    QColor m_tint = QColor(255, 255, 255, 10);
-    qreal m_highlight = 0.3;
-    qreal m_shapeInsetTop = 0; // transparent strip at the top that isn't glass (e.g. room for magnified icons)
-    qreal m_shapeInsetBottom = 0; // transparent strip at the bottom of the window that isn't glass (e.g. a gap above the screen edge)
+    GlassStyle m_dockStyle; // the dock's glass, and that of windows matched by caption or class
+    std::chrono::milliseconds m_popupDuration{200};
+    std::chrono::milliseconds m_notificationDuration{420};
     bool m_dodgeWindows = true;
     QStringList m_dodgeIgnore; // window captions that never hide the dock (e.g. a fake wallpaper)
     std::chrono::milliseconds m_hideDuration{280};

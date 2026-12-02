@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Liquid Shell's top bar: a Plasma panel whose containment draws everything itself, macOS style.
+// Left: logo menu, the active app's name and its menus. Right: status icons, Control Center and
+// the clock.
+import QtQuick
+import QtQuick.Effects
+import QtQuick.Layouts
+import org.kde.plasma.plasmoid
+import org.kde.plasma.core as PlasmaCore
+import org.kde.taskmanager as TaskManager
+import org.kde.notificationmanager as NotificationManager
+import org.kde.liquidshell
+
+ContainmentItem {
+    id: root
+
+    // No Plasma panel background: the bar draws its own gradient.
+    Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
+
+    // Colour of the bar's text and icons.
+    readonly property color barColor: Appearance.foreground
+    readonly property int iconSize: 16
+
+    // Do Not Disturb, shared by the Control Center, the bubbles and Notification Center. As in
+    // Plasma's notifications widget: notifications are inhibited until a date (a year ahead
+    // when turned on by hand), or while an app asks for it.
+    readonly property alias notificationSettings: notificationSettings
+    NotificationManager.Settings {
+        id: notificationSettings
+        live: true
+    }
+    property double dndCheckedAt: Date.now()
+    readonly property bool dndOn: {
+        void dndCheckedAt;
+        const until = notificationSettings.notificationsInhibitedUntil;
+        return (until && !isNaN(until.getTime()) && until.getTime() > Date.now())
+            || notificationSettings.notificationsInhibitedByApplication;
+    }
+    function setDnd(enable) {
+        if (enable) {
+            const until = new Date();
+            until.setFullYear(until.getFullYear() + 1);
+            notificationSettings.notificationsInhibitedUntil = until;
+        } else {
+            notificationSettings.notificationsInhibitedUntil = undefined;
+            notificationSettings.revokeApplicationInhibitions();
+        }
+        notificationSettings.save();
+        dndCheckedAt = Date.now();
+    }
+    Timer {
+        // A timed Do Not Disturb ends on its own.
+        interval: 60000
+        running: true
+        repeat: true
+        onTriggered: root.dndCheckedAt = Date.now()
+    }
+
+    // Widgets the bar adds to itself the first time it runs and keeps out of sight at its right
+    // end:
+    // - KDE's own Notifications widget. It's the notification server and shows Plasma's
+    //   notification popups, which appear next to it (the top right).
+    // - Our launcher widget (launcher/), which Plasma activates on Meta and Alt+F1: that opens
+    //   the logo menu.
+    readonly property string notificationsPlugin: "org.kde.plasma.notifications"
+    readonly property string launcherPlugin: "org.kde.liquidshell.launcher"
+    readonly property var hiddenPlugins: [notificationsPlugin, launcherPlugin]
+    Item {
+        id: hiddenHost
+        anchors.right: parent.right
+        anchors.top: parent.top
+        width: 1
+        height: parent.height
+        opacity: 0
+    }
+    function hostApplet(applet) {
+        if (!hiddenPlugins.includes(applet.pluginName)) {
+            return;
+        }
+        const item = root.itemFor(applet);
+        if (item) {
+            item.parent = hiddenHost;
+            item.anchors.fill = hiddenHost;
+        }
+        if (applet.pluginName === launcherPlugin) {
+            applet.activated.connect(() => appMenuBar.toggleLogoMenu());
+        }
+    }
+    Connections {
+        target: Plasmoid
+        function onAppletAdded(applet, geometry) {
+            root.hostApplet(applet);
+        }
+    }
+    Component.onCompleted: {
+        const present = [];
+        for (const applet of Plasmoid.applets) {
+            hostApplet(applet);
+            present.push(applet.pluginName);
+        }
+        for (const plugin of hiddenPlugins) {
+            if (!present.includes(plugin)) {
+                SystemInfo.addApplet(Plasmoid, plugin);
+            }
+        }
+    }
+
+    // The task manager model, for the active window (its app name and menus).
+    TaskManager.TasksModel {
+        id: tasks
+        groupMode: TaskManager.TasksModel.GroupDisabled
+        filterByScreen: false
+        filterByVirtualDesktop: false
+        filterByActivity: false
+    }
+    readonly property var activeTask: tasks.activeTask
+    // Bumped when task data changes (e.g. a window publishes its menu after it appears), so the
+    // bindings below re-read it.
+    property int taskRevision: 0
+    Connections {
+        target: tasks
+        function onDataChanged() {
+            root.taskRevision++;
+        }
+    }
+    function activeData(role) {
+        void root.taskRevision;
+        return activeTask.valid ? tasks.data(activeTask, role) : undefined;
+    }
+    readonly property string activeAppName: activeData(TaskManager.AbstractTasksModel.AppName) || activeData(Qt.DisplayRole) || ""
+    readonly property string activeMenuService: activeData(TaskManager.AbstractTasksModel.ApplicationMenuServiceName) || ""
+    readonly property string activeMenuPath: activeData(TaskManager.AbstractTasksModel.ApplicationMenuObjectPath) || ""
+
+    // Black at 30 % at the top edge, fading out at the bottom.
+    Rectangle {
+        anchors.fill: parent
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.3) }
+            GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0) }
+        }
+    }
+
+    Item {
+        id: content
+        anchors.fill: parent
+        anchors.leftMargin: 10
+        anchors.rightMargin: 10
+
+        // A soft shadow keeps white text readable on light wallpapers.
+        layer.enabled: true
+        layer.effect: MultiEffect {
+            shadowEnabled: true
+            shadowColor: Qt.rgba(0, 0, 0, 0.45)
+            shadowBlur: 0.3
+            shadowVerticalOffset: 0.5
+            shadowHorizontalOffset: 0
+        }
+
+        AppMenuBar {
+            id: appMenuBar
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            height: parent.height
+            bar: root
+        }
+
+        RowLayout {
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            height: parent.height
+            spacing: 2
+
+            StatusArea {
+                Layout.fillHeight: true
+                bar: root
+            }
+            Clock {
+                Layout.fillHeight: true
+                bar: root
+            }
+        }
+    }
+}

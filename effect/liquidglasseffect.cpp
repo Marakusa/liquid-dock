@@ -71,7 +71,7 @@ LiquidGlassEffect::LiquidGlassEffect()
     connect(effects, &EffectsHandler::windowAdded, this, &LiquidGlassEffect::slotWindowAdded);
     connect(effects, &EffectsHandler::windowDeleted, this, &LiquidGlassEffect::slotWindowDeleted);
     connect(effects, &EffectsHandler::viewRemoved, this, &LiquidGlassEffect::slotViewRemoved);
-    connect(effects, &EffectsHandler::windowClosed, this, &LiquidGlassEffect::scheduleDodgeCheck);
+    connect(effects, &EffectsHandler::windowClosed, this, &LiquidGlassEffect::slotWindowClosed);
     connect(effects, &EffectsHandler::desktopChanged, this, &LiquidGlassEffect::scheduleDodgeCheck);
     connect(effects, &EffectsHandler::stackingOrderChanged, this, &LiquidGlassEffect::scheduleDodgeCheck);
     connect(effects, &EffectsHandler::mouseChanged, this, &LiquidGlassEffect::slotMouseChanged);
@@ -108,17 +108,21 @@ void LiquidGlassEffect::reconfigure(ReconfigureFlags)
     m_matchCaption = cfg.readEntry("MatchCaption", QString());
     m_matchClass = cfg.readEntry("MatchClass", QString());
     m_matchDockClass = cfg.readEntry("MatchDockClass", QStringLiteral("liquid-dock"));
-    m_cornerRadius = cfg.readEntry("CornerRadius", 46.0);
-    m_squircle = std::clamp(cfg.readEntry("Squircle", 3.0), 2.0, 12.0);
-    m_bezelWidth = cfg.readEntry("BezelWidth", 18.0);
-    m_refraction = cfg.readEntry("Refraction", 12.0);
-    m_aberration = cfg.readEntry("Aberration", 0.12);
-    m_blurRadius = cfg.readEntry("BlurRadius", 1.0);
-    m_saturation = cfg.readEntry("Saturation", 1.08);
-    m_tint = cfg.readEntry("Tint", QColor(255, 255, 255, 10));
-    m_highlight = cfg.readEntry("Highlight", 0.3);
-    m_shapeInsetTop = std::max(0.0, cfg.readEntry("ShapeInsetTop", 80.0));
-    m_shapeInsetBottom = std::max(0.0, cfg.readEntry("ShapeInsetBottom", 0.0));
+    m_dockStyle.radius = cfg.readEntry("CornerRadius", 46.0);
+    m_dockStyle.squircle = std::clamp(cfg.readEntry("Squircle", 3.0), 2.0, 12.0);
+    m_dockStyle.bezel = cfg.readEntry("BezelWidth", 18.0);
+    m_dockStyle.refraction = cfg.readEntry("Refraction", 12.0);
+    m_dockStyle.aberration = cfg.readEntry("Aberration", 0.12);
+    m_dockStyle.blurRadius = cfg.readEntry("BlurRadius", 1.0);
+    m_dockStyle.saturation = cfg.readEntry("Saturation", 1.08);
+    m_dockStyle.tint = cfg.readEntry("Tint", QColor(255, 255, 255, 10));
+    m_dockStyle.highlight = cfg.readEntry("Highlight", 0.3);
+    m_dockStyle.insetTop = std::max(0.0, cfg.readEntry("ShapeInsetTop", 80.0));
+    m_dockStyle.insetBottom = std::max(0.0, cfg.readEntry("ShapeInsetBottom", 0.0));
+    m_dockStyle.dock = true;
+    // Plain milliseconds, not scaled by Plasma's animation speed: these are part of the look.
+    m_popupDuration = std::chrono::milliseconds(std::max(1, cfg.readEntry("PopupAnimationDuration", 200)));
+    m_notificationDuration = std::chrono::milliseconds(std::max(1, cfg.readEntry("NotificationAnimationDuration", 420)));
     m_dodgeWindows = cfg.readEntry("DodgeWindows", true);
     m_dodgeIgnore = cfg.readEntry("DodgeIgnore", QStringList());
     m_hideDuration = std::chrono::milliseconds(std::max(1, cfg.readEntry("HideDuration", 280)));
@@ -136,41 +140,128 @@ void LiquidGlassEffect::reconfigure(ReconfigureFlags)
     scheduleDodgeCheck();
 }
 
-RectF LiquidGlassEffect::glassRect(EffectWindow *w) const
+RectF LiquidGlassEffect::glassRect(EffectWindow *w, const GlassStyle &style)
 {
-    const qreal top = std::min<qreal>(m_shapeInsetTop, w->height() - 1);
-    const qreal height = std::max<qreal>(1, w->height() - top - m_shapeInsetBottom);
+    const qreal top = std::min<qreal>(style.insetTop, w->height() - 1);
+    const qreal height = std::max<qreal>(1, w->height() - top - style.insetBottom);
     return RectF(0, top, w->width(), height);
 }
 
-bool LiquidGlassEffect::matches(EffectWindow *w) const
+// "liquidglass;key=value;..." -> a style. Keys: radius, squircle, bezel, refraction, aberration,
+// blur, saturation, highlight, insettop, insetbottom (logical px or plain numbers), tint=r,g,b,a
+// (0-255) and anim=popup|notification. Anything after the first space is ignored (KWin may add
+// " <2>" to repeated titles). Defaults suit small frosted panels.
+std::optional<LiquidGlassEffect::GlassStyle> LiquidGlassEffect::styleFromCaption(const QString &caption)
+{
+    static const QString prefix = QStringLiteral("liquidglass");
+    if (!caption.startsWith(prefix)) {
+        return std::nullopt;
+    }
+    const QString spec = caption.section(QLatin1Char(' '), 0, 0);
+    if (spec.size() > prefix.size() && spec.at(prefix.size()) != QLatin1Char(';')) {
+        return std::nullopt;
+    }
+    GlassStyle style;
+    style.radius = 16;
+    style.squircle = 4;
+    style.bezel = 10;
+    style.refraction = 6;
+    style.aberration = 0.04;
+    style.blurRadius = 1.0;
+    style.saturation = 1.5;
+    style.tint = QColor(30, 30, 32, 110);
+    style.highlight = 0.35;
+    const QStringList parts = spec.mid(prefix.size()).split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        const QString key = part.section(QLatin1Char('='), 0, 0).toLower();
+        const QString value = part.section(QLatin1Char('='), 1);
+        bool ok = true;
+        const qreal number = value.toDouble(&ok);
+        if (key == QLatin1String("tint")) {
+            const QStringList c = value.split(QLatin1Char(','));
+            if (c.size() == 4) {
+                style.tint = QColor(c[0].toInt(), c[1].toInt(), c[2].toInt(), c[3].toInt());
+            }
+        } else if (key == QLatin1String("anim")) {
+            if (value == QLatin1String("popup")) {
+                style.animation = GlassStyle::Animation::Popup;
+            } else if (value == QLatin1String("notification")) {
+                style.animation = GlassStyle::Animation::Notification;
+            }
+        } else if (!ok) {
+            continue;
+        } else if (key == QLatin1String("radius")) {
+            style.radius = number;
+        } else if (key == QLatin1String("squircle")) {
+            style.squircle = std::clamp<qreal>(number, 2.0, 12.0);
+        } else if (key == QLatin1String("bezel")) {
+            style.bezel = number;
+        } else if (key == QLatin1String("refraction")) {
+            style.refraction = number;
+        } else if (key == QLatin1String("aberration")) {
+            style.aberration = number;
+        } else if (key == QLatin1String("blur")) {
+            style.blurRadius = number;
+        } else if (key == QLatin1String("saturation")) {
+            style.saturation = number;
+        } else if (key == QLatin1String("highlight")) {
+            style.highlight = number;
+        } else if (key == QLatin1String("insettop")) {
+            style.insetTop = std::max<qreal>(0, number);
+        } else if (key == QLatin1String("insetbottom")) {
+            style.insetBottom = std::max<qreal>(0, number);
+        }
+    }
+    return style;
+}
+
+std::optional<LiquidGlassEffect::GlassStyle> LiquidGlassEffect::styleFor(EffectWindow *w) const
 {
     if (w->isDeleted() || w->isDesktop()) {
-        return false;
+        return std::nullopt;
+    }
+    if (auto style = styleFromCaption(w->caption())) {
+        return style;
     }
     if (!m_matchCaption.isEmpty() && w->caption() == m_matchCaption) {
-        return true;
+        return m_dockStyle;
     }
     if (!m_matchClass.isEmpty() && w->windowClass().contains(m_matchClass, Qt::CaseInsensitive)) {
-        return true;
+        return m_dockStyle;
     }
     // Layer-shell docks have no title, so match them by window class, but only Dock-type windows.
     if (!m_matchDockClass.isEmpty() && w->isDock() && w->windowClass().contains(m_matchDockClass, Qt::CaseInsensitive)) {
-        return true;
+        return m_dockStyle;
     }
-    return false;
+    return std::nullopt;
 }
 
 void LiquidGlassEffect::updateWindow(EffectWindow *w)
 {
-    if (matches(w)) {
+    if (auto it = m_windows.find(w); it != m_windows.end() && it->second.closing) {
+        return; // animating out: keep it as it was
+    }
+    if (const auto style = styleFor(w)) {
+        const bool isNew = !m_windows.contains(w);
         WindowData &data = m_windows[w];
+        data.style = *style;
         if (!data.item) {
             data.item = std::make_unique<BackgroundEffectItem>(w->windowItem());
             qCInfo(LIQUIDGLASS) << "Applying liquid glass to" << w->caption() << w->windowClass();
         }
+        if (isNew) {
+            data.added = Clock::now();
+            if (data.style.animation != GlassStyle::Animation::None) {
+                // We animate it in and out ourselves; other effects (fade, scale) stay away.
+                w->setData(WindowAddedGrabRole, QVariant::fromValue(static_cast<void *>(this)));
+                w->setData(WindowClosedGrabRole, QVariant::fromValue(static_cast<void *>(this)));
+                data.appearing = true;
+                data.appearStart = data.added;
+                effects->addRepaintFull();
+            }
+        }
         // All refraction samples stay inside the window, so the effect area is the window itself.
-        data.item->setEffectBoundingRect(glassRect(w));
+        data.item->setEffectBoundingRect(glassRect(w, data.style));
         w->addRepaintFull();
     } else if (auto it = m_windows.find(w); it != m_windows.end()) {
         if (it->second.hiddenByUs && w->window()) {
@@ -184,7 +275,8 @@ void LiquidGlassEffect::updateWindow(EffectWindow *w)
 
 void LiquidGlassEffect::slotWindowAdded(EffectWindow *w)
 {
-    connect(w, &EffectWindow::windowFrameGeometryChanged, this, [this](EffectWindow *window) {
+    connect(w, &EffectWindow::windowFrameGeometryChanged, this, [this](EffectWindow *window, const RectF &oldGeometry) {
+        windowMoved(window, oldGeometry);
         if (auto it = m_morphs.find(window); it != m_morphs.end() && !it->second.started
             && window->frameGeometry().size() != it->second.from.size()) {
             it->second.started = true;
@@ -217,6 +309,100 @@ void LiquidGlassEffect::slotWindowAdded(EffectWindow *w)
     }
     updateWindow(w);
     scheduleDodgeCheck();
+}
+
+void LiquidGlassEffect::slotWindowClosed(EffectWindow *w)
+{
+    if (auto it = m_windows.find(w); it != m_windows.end() && it->second.style.animation != GlassStyle::Animation::None
+        && w->data(WindowClosedGrabRole).value<void *>() == this) {
+        WindowData &data = it->second;
+        data.closing = true;
+        data.closeStart = Clock::now();
+        data.deletedRef = EffectWindowDeletedRef(w);
+        effects->addRepaintFull();
+    }
+    scheduleDodgeCheck();
+}
+
+// A notification moved (the stack changed): glide from where it was instead of jumping.
+void LiquidGlassEffect::windowMoved(EffectWindow *w, const RectF &oldGeometry)
+{
+    auto it = m_windows.find(w);
+    if (it == m_windows.end() || it->second.closing || it->second.style.animation != GlassStyle::Animation::Notification) {
+        return;
+    }
+    WindowData &data = it->second;
+    const auto now = Clock::now();
+    const QPointF delta = oldGeometry.topLeft() - w->frameGeometry().topLeft();
+    // Ignore the first placement right after it appears, and resizes.
+    if (now - data.added < std::chrono::milliseconds(120) || delta.isNull() || oldGeometry.isEmpty()) {
+        return;
+    }
+    QPointF offset;
+    qreal opacity;
+    animationState(w, data, now, &offset, &opacity);
+    data.appearing = false; // a move during the slide-in continues from where it's drawn
+    data.moving = true;
+    data.moveFrom = offset + delta;
+    data.moveStart = now;
+    effects->addRepaintFull();
+}
+
+static qreal easeOutCubic(qreal t);
+
+bool LiquidGlassEffect::animating(const WindowData &data, Clock::time_point now) const
+{
+    const auto duration = data.style.animation == GlassStyle::Animation::Notification ? m_notificationDuration : m_popupDuration;
+    return (data.appearing && now - data.appearStart < duration)
+        || (data.moving && now - data.moveStart < duration)
+        || data.closing;
+}
+
+void LiquidGlassEffect::animationState(EffectWindow *w, const WindowData &data, Clock::time_point now, QPointF *offset, qreal *opacity) const
+{
+    *offset = QPointF();
+    *opacity = 1.0;
+    if (data.style.animation == GlassStyle::Animation::None) {
+        return;
+    }
+    const bool notification = data.style.animation == GlassStyle::Animation::Notification;
+    const auto duration = notification ? m_notificationDuration : m_popupDuration;
+    auto progress = [&](Clock::time_point start, std::chrono::milliseconds length) {
+        return std::clamp(std::chrono::duration<qreal>(now - start) / std::chrono::duration<qreal>(length), 0.0, 1.0);
+    };
+    // Notifications slide in from (and out to) beyond the right edge of the screen.
+    const qreal slide = w->width() + 24;
+    if (data.closing) {
+        const auto length = notification ? duration * 3 / 4 : duration * 3 / 4;
+        const qreal t = progress(data.closeStart, length);
+        const qreal e = t * t; // ease in
+        if (notification) {
+            *offset = QPointF(slide * e, 0);
+            *opacity = 1.0 - t;
+        } else {
+            *offset = QPointF(0, -4 * e);
+            *opacity = 1.0 - t;
+        }
+        return;
+    }
+    if (data.appearing) {
+        const qreal t = progress(data.appearStart, duration);
+        if (notification) {
+            // A slight overshoot, like a spring settling.
+            const qreal c = 1.2;
+            const qreal e = 1 + (c + 1) * std::pow(t - 1, 3) + c * std::pow(t - 1, 2);
+            *offset = QPointF(slide * (1 - e), 0);
+            *opacity = std::min(1.0, t * 2.5);
+        } else {
+            const qreal e = easeOutCubic(t);
+            *offset = QPointF(0, -8 * (1 - e));
+            *opacity = std::min(1.0, t * 1.6);
+        }
+    }
+    if (data.moving) {
+        const qreal e = easeOutCubic(progress(data.moveStart, duration));
+        *offset += data.moveFrom * (1 - e);
+    }
 }
 
 void LiquidGlassEffect::slotWindowDeleted(EffectWindow *w)
@@ -261,7 +447,10 @@ RectF LiquidGlassEffect::fillArea(Window *window) const
         if (!dock->isDock() || dock->screen() != output) {
             continue;
         }
-        const qreal glassTop = dock->frameGeometry().y() + glassRect(dock).y();
+        if (!data.style.dock) {
+            continue;
+        }
+        const qreal glassTop = dock->frameGeometry().y() + glassRect(dock, data.style).y();
         if (glassTop - m_fillGap < area.y() + area.height()) {
             area.setHeight(glassTop - m_fillGap - area.y());
             found = true;
@@ -381,7 +570,7 @@ void LiquidGlassEffect::scheduleDodgeCheck()
 
 bool LiquidGlassEffect::overlapsDock(EffectWindow *dock) const
 {
-    const RectF dockRect = glassRect(dock).translated(dock->frameGeometry().topLeft());
+    const RectF dockRect = glassRect(dock, m_windows.at(dock).style).translated(dock->frameGeometry().topLeft());
     const auto windows = effects->stackingOrder();
     for (EffectWindow *w : windows) {
         if (w == dock || m_windows.contains(w) || w->isDeleted() || w->isMinimized() || !w->isOnCurrentDesktop()) {
@@ -407,6 +596,9 @@ bool LiquidGlassEffect::overlapsDock(EffectWindow *dock) const
 void LiquidGlassEffect::updateDodge()
 {
     for (auto &[dock, data] : m_windows) {
+        if (!data.style.dock || data.closing) {
+            continue;
+        }
         const bool want = m_dodgeWindows && !data.revealed && overlapsDock(dock);
         if (want == data.wantHidden) {
             continue;
@@ -463,6 +655,9 @@ void LiquidGlassEffect::slotMouseChanged(const QPointF &pos)
         return;
     }
     for (auto &[dock, data] : m_windows) {
+        if (!data.style.dock) {
+            continue;
+        }
         if (!data.revealed) {
             if (data.wantHidden && atRevealEdge(dock, pos)) {
                 qCDebug(LIQUIDGLASS) << "revealing" << dock->caption() << "at" << pos;
@@ -560,19 +755,42 @@ void LiquidGlassEffect::postPaintScreen()
     if (!m_morphs.empty()) {
         effects->addRepaintFull();
     }
+    bool repaint = false;
+    std::vector<EffectWindow *> closed;
     for (auto &[w, info] : m_windows) {
-        if (isAnimating(info)) {
-            effects->addRepaintFull();
-            break;
+        if (isAnimating(info) || animating(info, now)) {
+            repaint = true;
         }
+        const auto duration = info.style.animation == GlassStyle::Animation::Notification ? m_notificationDuration : m_popupDuration;
+        if (info.appearing && now - info.appearStart >= duration) {
+            info.appearing = false;
+        }
+        if (info.moving && now - info.moveStart >= duration) {
+            info.moving = false;
+        }
+        if (info.closing && now - info.closeStart >= duration * 3 / 4) {
+            closed.push_back(w);
+        }
+    }
+    if (!closed.empty()) {
+        effects->makeOpenGLContextCurrent();
+        for (EffectWindow *w : closed) {
+            m_windows.erase(w); // drops the reference: KWin deletes the window
+        }
+        repaint = true;
+    }
+    if (repaint) {
+        effects->addRepaintFull();
     }
     effects->postPaintScreen();
 }
 
 void LiquidGlassEffect::prePaintWindow(RenderView *view, EffectWindow *w, WindowPrePaintData &data)
 {
-    if (auto it = m_windows.find(w); it != m_windows.end() && it->second.hideProgress > 0.0) {
+    if (auto it = m_windows.find(w); it != m_windows.end()
+        && (it->second.hideProgress > 0.0 || animating(it->second, Clock::now()))) {
         data.setTransformed();
+        data.setTranslucent();
     }
     if (m_morphs.contains(w)) {
         data.setTransformed();
@@ -591,6 +809,13 @@ bool LiquidGlassEffect::paintWindow(const RenderTarget &renderTarget, const Rend
         }
         data.translate(0, e * distance);
         data.multiplyOpacity(1.0 - e);
+    }
+    if (auto it = m_windows.find(w); it != m_windows.end() && it->second.style.animation != GlassStyle::Animation::None) {
+        QPointF offset;
+        qreal opacity;
+        animationState(w, it->second, Clock::now(), &offset, &opacity);
+        data.translate(offset.x(), offset.y());
+        data.multiplyOpacity(opacity);
     }
     if (auto it = m_morphs.find(w); it != m_morphs.end()) {
         // Drawn at the old geometry until the app has resized, then eased to the new one.
@@ -735,25 +960,26 @@ void LiquidGlassEffect::paintGlass(const RenderTarget &renderTarget, const Rende
     projection.translate(scaledBackgroundRect.x(), scaledBackgroundRect.y());
 
     // The glass shape is the window minus the top/bottom insets.
-    const RectF shape = glassRect(w);
+    const GlassStyle &style = info.style;
+    const RectF shape = glassRect(w, style);
     const float halfW = textureSize.width() * 0.5f;
     const float halfH = shape.height() * scale * 0.5f;
     const float centerY = shape.y() * scale + halfH;
-    const float radius = m_cornerRadius > 0 ? std::min<float>(m_cornerRadius * scale, std::min(halfW, halfH))
+    const float radius = style.radius > 0 ? std::min<float>(style.radius * scale, std::min(halfW, halfH))
                                             : std::min(halfW, halfH);
 
     m_shader->setUniform(m_loc.mvp, projection);
     m_shader->setUniform(m_loc.box, QVector4D(halfW, centerY, halfW, halfH));
     m_shader->setUniform(m_loc.texSize, QVector2D(textureSize.width(), textureSize.height()));
     m_shader->setUniform(m_loc.radius, radius);
-    m_shader->setUniform(m_loc.squircle, float(m_squircle));
-    m_shader->setUniform(m_loc.bezel, float(m_bezelWidth * scale));
-    m_shader->setUniform(m_loc.refraction, float(m_refraction * scale));
-    m_shader->setUniform(m_loc.aberration, float(m_aberration));
-    m_shader->setUniform(m_loc.blurRadius, float(m_blurRadius * scale));
-    m_shader->setUniform(m_loc.saturation, float(m_saturation));
-    m_shader->setUniform(m_loc.tint, QVector4D(m_tint.redF(), m_tint.greenF(), m_tint.blueF(), m_tint.alphaF()));
-    m_shader->setUniform(m_loc.highlight, float(m_highlight));
+    m_shader->setUniform(m_loc.squircle, float(style.squircle));
+    m_shader->setUniform(m_loc.bezel, float(style.bezel * scale));
+    m_shader->setUniform(m_loc.refraction, float(style.refraction * scale));
+    m_shader->setUniform(m_loc.aberration, float(style.aberration));
+    m_shader->setUniform(m_loc.blurRadius, float(style.blurRadius * scale));
+    m_shader->setUniform(m_loc.saturation, float(style.saturation));
+    m_shader->setUniform(m_loc.tint, QVector4D(style.tint.redF(), style.tint.greenF(), style.tint.blueF(), style.tint.alphaF()));
+    m_shader->setUniform(m_loc.highlight, float(style.highlight));
     m_shader->setUniform(m_loc.opacity, float(w->opacity() * data.opacity()));
 
     render.texture->bind();
