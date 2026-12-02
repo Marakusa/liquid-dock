@@ -143,6 +143,7 @@ Optional, in `~/.config/kwinrc`, group `[Effect-liquidglass]`. Reload with
 | `FillAnimationDuration` | 150 | Length of the fill animation in ms (0 = none) |
 | `PopupAnimationDuration` | 200 | Open/close animation of glass popups, in ms |
 | `NotificationAnimationDuration` | 420 | Slide animation of glass notification windows, in ms |
+| `MatchRoundedCorners` | true | With the Rounded Corners effect (shapecorners) loaded, give KWin's blur behind windows the same corners, so it doesn't show square corners outside them |
 
 `ShapeInsetTop` must match the dock's `headroom` in `dock/qml/Main.qml`.
 

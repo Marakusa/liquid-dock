@@ -2,6 +2,7 @@
 #pragma once
 
 #include "effect/effect.h"
+#include "scene/borderradius.h"
 #include "effect/effectwindow.h"
 #include "effect/offscreeneffect.h"
 #include "opengl/glutils.h"
@@ -131,6 +132,7 @@ private:
     bool keepsRevealed(EffectWindow *dock, const QPointF &pos) const;
     static RectF glassRect(EffectWindow *w, const GlassStyle &style); // window-local
     void slotMaximizeAboutToChange(Window *window, MaximizeMode mode);
+    void updateCornerRadius(Window *window);
     void fillOrRestore(Window *window);
     RectF fillArea(Window *window) const;
     void startMorph(Window *window);
@@ -186,6 +188,15 @@ private:
     };
     std::unordered_map<EffectWindow *, Morph> m_morphs;
     std::chrono::milliseconds m_fillDuration{150};
+
+    // KWin's blur rounds its corners by Window::borderRadius(), which only the decoration sets.
+    // With the Rounded Corners effect (shapecorners) loaded, report its radius instead, so the
+    // blur behind translucent windows follows the same corners.
+    bool m_matchRoundedCorners = true;
+    qreal m_roundedActive = 0;
+    qreal m_roundedInactive = 0;
+    bool m_roundedSkipMaximized = false;
+    std::unordered_map<Window *, BorderRadius> m_cornerOriginal; // windows we set a radius on -> their own
 
     RenderView *m_currentView = nullptr;
     std::unordered_map<EffectWindow *, WindowData> m_windows;

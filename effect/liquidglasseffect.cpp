@@ -93,6 +93,9 @@ LiquidGlassEffect::~LiquidGlassEffect()
             w->window()->setHidden(false);
         }
     }
+    for (auto &[window, original] : m_cornerOriginal) {
+        window->setBorderRadius(original);
+    }
     effects->makeOpenGLContextCurrent();
     m_windows.clear();
 }
@@ -131,10 +134,26 @@ void LiquidGlassEffect::reconfigure(ReconfigureFlags)
     m_fillOnMaximize = cfg.readEntry("FillOnMaximize", true);
     m_fillGap = std::max(0.0, cfg.readEntry("FillGap", 0.0));
     m_fillDuration = animationTime(cfg, QStringLiteral("FillAnimationDuration"), std::chrono::milliseconds(150));
+    m_matchRoundedCorners = cfg.readEntry("MatchRoundedCorners", true);
+    const KConfigGroup rounded = effects->config()->group(QStringLiteral("Round-Corners"));
+    m_roundedActive = rounded.readEntry("Size", 10.0);
+    m_roundedInactive = rounded.readEntry("InactiveCornerRadius", m_roundedActive);
+    // KWin rounds the blur with circular arcs. Rounded Corners' squircle (a blend toward a
+    // superellipse) fills more of the corner than a circle of the same radius; a circle of
+    // about R * (1 - 0.25 * blend) follows it within a pixel, and stays inside it.
+    if (rounded.readEntry("UseSquircleShape", true)) {
+        const qreal blend = std::clamp(rounded.readEntry("Squircleness", 0.55), 0.0, 1.0);
+        m_roundedActive *= 1.0 - 0.25 * blend;
+        m_roundedInactive *= 1.0 - 0.25 * blend;
+    }
+    m_roundedSkipMaximized = rounded.readEntry("DisableRoundMaximize", false);
 
     const auto windows = effects->stackingOrder();
     for (EffectWindow *w : windows) {
         updateWindow(w);
+        if (w->window()) {
+            updateCornerRadius(w->window());
+        }
     }
     effects->addRepaintFull();
     scheduleDodgeCheck();
@@ -302,7 +321,14 @@ void LiquidGlassEffect::slotWindowAdded(EffectWindow *w)
         });
         connect(window, &Window::closed, this, [this, window]() {
             m_filled.erase(window);
+            m_cornerOriginal.erase(window);
         });
+        for (auto signal : {&Window::activeChanged, &Window::maximizedChanged, &Window::fullScreenChanged, &Window::borderRadiusChanged}) {
+            connect(window, signal, this, [this, window]() {
+                updateCornerRadius(window);
+            });
+        }
+        updateCornerRadius(window);
     }
     if (w->isDock()) {
         qCDebug(LIQUIDGLASS) << "dock window added: caption" << w->caption() << "class" << w->windowClass();
@@ -472,6 +498,34 @@ void LiquidGlassEffect::slotMaximizeAboutToChange(Window *window, MaximizeMode m
             fillOrRestore(guard);
         }
     });
+}
+
+void LiquidGlassEffect::updateCornerRadius(Window *window)
+{
+    if (window->isDeleted()) {
+        return;
+    }
+    auto it = m_cornerOriginal.find(window);
+    const bool rounds = m_matchRoundedCorners && effects->isEffectLoaded(QStringLiteral("kwin4_effect_shapecorners"))
+        && (window->isNormalWindow() || window->isDialog() || window->isUtility()) && !window->isFullScreen()
+        && !(m_roundedSkipMaximized && window->maximizeMode() == MaximizeFull);
+    if (!rounds) {
+        if (it != m_cornerOriginal.end()) {
+            const BorderRadius original = it->second;
+            m_cornerOriginal.erase(it);
+            window->setBorderRadius(original);
+        }
+        return;
+    }
+    const BorderRadius wanted(window->isActive() ? m_roundedActive : m_roundedInactive);
+    if (window->borderRadius() == wanted) {
+        return;
+    }
+    if (it == m_cornerOriginal.end()) {
+        m_cornerOriginal.emplace(window, window->borderRadius());
+    }
+    // Re-entered through borderRadiusChanged; returns above once the radius is ours.
+    window->setBorderRadius(wanted);
 }
 
 void LiquidGlassEffect::fillOrRestore(Window *window)
