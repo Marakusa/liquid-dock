@@ -16,6 +16,7 @@ RowLayout {
     spacing: 0
 
     readonly property int logoIndex: -2 // AppMenu.openIndex while the logo menu is open
+    readonly property bool logoMenuOpen: appMenu.openIndex === logoIndex
 
     AppMenu {
         id: appMenu

@@ -34,7 +34,9 @@ transparent top bar. Three parts:
     with every app by category (right-click an app to add it to or remove it from Favorites;
     they're kept in `~/.config/liquidshellrc`), System Settings…, App Store…, Sleep, Restart…,
     Shut Down…, Lock Screen, Log Out…. The Meta (Windows) key and Alt+F1 open it, as they would Plasma's launcher. A Kickoff or
-    other launcher widget in a panel takes those keys instead, so remove it;
+    other launcher widget in a panel takes those keys instead, so remove it. Over a fullscreen
+    window (a game), Meta also unfocuses it, so the bar and the dock show over it until you click
+    back into it;
   - the active app's name (none on the desktop) and its menus (File, Edit, …), read over D-Bus like Plasma's Global
     Menu; slide across the bar to switch menus, or use the arrow keys;
   - status icons with popups: system updates from cachy-update/arch-update (a dot when some are waiting, with
@@ -46,7 +48,7 @@ transparent top bar. Three parts:
   - notifications: Plasma's own Notifications widget, which the bar adds to itself and keeps
     hidden. Its popups show at the top right as usual.
 
-  The bar is styled for dark mode only. Its popups are liquid glass with squircle corners, more
+  The bar is styled for dark mode only. Its popups are liquid glass with continuous-curvature (squircle) corners, more
   frosted than the dock, and fade and drop in; without the effect they get a plain dark
   background. App menus use your widget style.
 

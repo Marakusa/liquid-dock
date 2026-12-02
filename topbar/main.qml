@@ -83,9 +83,43 @@ ContainmentItem {
             item.anchors.fill = hiddenHost;
         }
         if (applet.pluginName === launcherPlugin) {
-            applet.activated.connect(() => appMenuBar.toggleLogoMenu());
+            applet.activated.connect(root.launcherActivated);
         }
     }
+    // Meta (the launcher widget was activated): open or close the logo menu. Over a fullscreen
+    // window (a game), first take focus away from it, so it drops below the bar and the dock and
+    // both can be used; the menu opens once that has happened, since KWin closes open menus when
+    // the active window changes.
+    property bool menuAfterUnfocus: false
+    function launcherActivated() {
+        if (!appMenuBar.logoMenuOpen && activeData(TaskManager.AbstractTasksModel.IsFullScreen)) {
+            menuAfterUnfocus = true;
+            unfocusFallback.restart();
+            SystemInfo.unfocusActiveWindow();
+        } else {
+            appMenuBar.toggleLogoMenu();
+        }
+    }
+    function openMenuAfterUnfocus() {
+        if (menuAfterUnfocus) {
+            menuAfterUnfocus = false;
+            unfocusFallback.stop();
+            appMenuBar.toggleLogoMenu();
+        }
+    }
+    Timer {
+        // In case the active window never changes (e.g. KWin refused).
+        id: unfocusFallback
+        interval: 500
+        onTriggered: root.openMenuAfterUnfocus()
+    }
+    onActiveTaskChanged: {
+        if (menuAfterUnfocus) {
+            // Let KWin finish the focus change before the menu asks for a popup.
+            Qt.callLater(openMenuAfterUnfocus);
+        }
+    }
+
     Connections {
         target: Plasmoid
         function onAppletAdded(applet, geometry) {

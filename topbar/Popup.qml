@@ -16,7 +16,11 @@ PlasmaCore.Dialog {
     property int contentWidth: 300
     default property alias content: column.data
 
-    readonly property int radius: 18
+    // Continuous-curvature (squircle) corners as on macOS: a superellipse arc (exponent 3) about
+    // 1.5 times as long as a circular corner with the same look, so the edge eases into the curve
+    // instead of turning at a point. Higher exponents look boxier, not rounder.
+    readonly property int radius: 34
+    readonly property real squircle: 3
     readonly property int gap: 6 // between the bar and the panel
     readonly property int padding: 10
 
@@ -46,7 +50,7 @@ PlasmaCore.Dialog {
     }
 
     // How the liquidglass effect draws us: more frosted and less lens-like than the dock.
-    title: "liquidglass;radius=" + radius + ";squircle=4;bezel=10;refraction=5;aberration=0.03;blur=1.5"
+    title: "liquidglass;radius=" + radius + ";squircle=" + squircle + ";bezel=10;refraction=5;aberration=0.03;blur=1.5"
         + ";saturation=1.6;highlight=0.4;insettop=" + gap + ";tint=" + Appearance.glassTint + ";anim=popup"
 
     mainItem: Item {
@@ -80,5 +84,6 @@ PlasmaCore.Dialog {
         window: popup
         rect: Qt.rect(0, popup.gap, popup.contentWidth, panel.height)
         radius: popup.radius
+        squircle: popup.squircle
     }
 }

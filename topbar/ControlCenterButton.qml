@@ -67,7 +67,7 @@ BarButton {
     // A rounded tile.
     component Tile: Rectangle {
         Layout.fillWidth: true
-        radius: 14
+        radius: 18
         color: Appearance.tile
         border.width: 1
         border.color: Appearance.separator
@@ -137,7 +137,7 @@ BarButton {
 
         Rectangle {
             anchors.fill: parent
-            radius: 14
+            radius: 18
             color: small.containsMouse ? Qt.tint(Appearance.tile, Appearance.hover) : Appearance.tile
             border.width: 1
             border.color: Appearance.separator

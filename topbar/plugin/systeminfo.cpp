@@ -6,7 +6,13 @@
 #include <KService>
 #include <Plasma/Containment>
 
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QDir>
 #include <QFile>
+#include <QStandardPaths>
 #include <QIcon>
 #include <QTextStream>
 
@@ -81,4 +87,39 @@ QObject *SystemInfo::addApplet(QObject *containment, const QString &plugin)
         return nullptr;
     }
     return c->createApplet(plugin);
+}
+
+void SystemInfo::unfocusActiveWindow()
+{
+    static const QString pluginName = QStringLiteral("liquidshell-unfocus");
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    const QString path = dir + QStringLiteral("/liquidshell-unfocus.js");
+    if (!QFile::exists(path)) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            return;
+        }
+        file.write("workspace.activeWindow = null;\n");
+    }
+
+    auto kwin = [](const QString &path, const QString &interface, const QString &method, const QVariantList &args) {
+        QDBusMessage message = QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), path, interface, method);
+        message.setArguments(args);
+        return QDBusConnection::sessionBus().asyncCall(message);
+    };
+    const QString scripting = QStringLiteral("org.kde.kwin.Scripting");
+
+    // Unload the last run's copy (a name can only be loaded once), load it again and run it.
+    auto *unload = new QDBusPendingCallWatcher(kwin(QStringLiteral("/Scripting"), scripting, QStringLiteral("unloadScript"), {pluginName}), this);
+    connect(unload, &QDBusPendingCallWatcher::finished, this, [=, this] {
+        unload->deleteLater();
+        auto *load = new QDBusPendingCallWatcher(kwin(QStringLiteral("/Scripting"), scripting, QStringLiteral("loadScript"), {path, pluginName}), this);
+        connect(load, &QDBusPendingCallWatcher::finished, this, [=] {
+            load->deleteLater();
+            const QDBusPendingReply<int> reply = *load;
+            if (reply.isValid() && reply.value() >= 0) {
+                kwin(QStringLiteral("/Scripting/Script") + QString::number(reply.value()), QStringLiteral("org.kde.kwin.Script"), QStringLiteral("run"), {});
+            }
+        });
+    });
 }

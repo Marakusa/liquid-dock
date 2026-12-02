@@ -18,6 +18,9 @@ class WindowBlur : public QObject
     // The blurred area in window coordinates; empty means the whole window.
     Q_PROPERTY(QRectF rect READ rect WRITE setRect NOTIFY changed)
     Q_PROPERTY(qreal radius READ radius WRITE setRadius NOTIFY changed)
+    // Corner superellipse exponent, as in the liquidglass effect: 2 = circular corners, higher =
+    // squircle corners. Match the glass so the blur covers exactly its shape.
+    Q_PROPERTY(qreal squircle READ squircle WRITE setSquircle NOTIFY changed)
 
 public:
     explicit WindowBlur(QObject *parent = nullptr);
@@ -42,6 +45,11 @@ public:
         return m_radius;
     }
     void setRadius(qreal radius);
+    qreal squircle() const
+    {
+        return m_squircle;
+    }
+    void setSquircle(qreal squircle);
 
 Q_SIGNALS:
     void changed();
@@ -54,5 +62,6 @@ private:
     bool m_enabled = true;
     QRectF m_rect;
     qreal m_radius = 0;
+    qreal m_squircle = 2;
     bool m_pending = false;
 };

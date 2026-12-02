@@ -34,6 +34,10 @@ public:
     Q_INVOKABLE QObject *addApplet(QObject *containment, const QString &plugin);
     // Opens a System Settings page (e.g. "kcm_pulseaudio").
     Q_INVOKABLE void openSettings(const QString &module);
+    // Takes focus away from the active window without focusing another, through a short KWin
+    // script. A fullscreen window (a game) then drops below the panels, so the bar and the dock
+    // can show over it until it's clicked again.
+    Q_INVOKABLE void unfocusActiveWindow();
 
 private:
     QString m_distroName;
