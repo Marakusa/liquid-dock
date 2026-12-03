@@ -26,6 +26,7 @@ plasma_add_applet(org.kde.liquidshell.topbar
         SoundButton.qml
         BluetoothButton.qml
         UpdatesButton.qml
+        TideDropButton.qml
         ControlCenterButton.qml
         NotificationCard.qml
     GENERATE_CONTAINMENT_CLASS

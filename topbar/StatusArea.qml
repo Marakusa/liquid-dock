@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Status icons on the right: updates, Bluetooth, audio, network and the Control Center.
+// Status icons on the right: updates, TideDrop, Bluetooth, audio, network and the Control Center.
 import QtQuick
 import QtQuick.Layouts
 
@@ -11,6 +11,10 @@ RowLayout {
     spacing: 0
 
     UpdatesButton {
+        Layout.fillHeight: true
+        bar: status.bar
+    }
+    TideDropButton {
         Layout.fillHeight: true
         bar: status.bar
     }
