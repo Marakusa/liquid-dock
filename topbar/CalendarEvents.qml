@@ -20,7 +20,7 @@ ColumnLayout {
 
     // Nothing to show: not linked and the "link your calendar" hint is switched off. Clock.qml's
     // Loader follows this (not `visible`, which also reads false while the Loader is hidden).
-    readonly property bool shown: calendar.linked || (calendar.configured && calendar.showLinkHint)
+    readonly property bool shown: calendar.linked || (calendar.available && calendar.showLinkHint)
 
     visible: shown
     spacing: 2
