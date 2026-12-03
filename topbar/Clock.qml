@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The clock: weekday, date and time, like "Tue 1 Dec 14:05", in the user's locale. Clicking it
-// opens Notification Center: the notification history and a month calendar.
+// opens Notification Center: the notification history, a month calendar and, with LiquidDE's
+// calendar service installed, today's (or the next) Google Calendar events.
 import QtQuick
 import QtQuick.Layouts
 import org.kde.notificationmanager as NotificationManager
@@ -224,6 +225,7 @@ BarButton {
                         readonly property date day: new Date(calendar.gridStart.getFullYear(), calendar.gridStart.getMonth(), calendar.gridStart.getDate() + index)
                         readonly property bool inMonth: day.getMonth() === calendar.month.getMonth()
                         readonly property bool today: day.toDateString() === clock.now.toDateString()
+                        readonly property bool busy: eventsLoader.item ? eventsLoader.item.hasEvents(day) : false
 
                         Layout.fillWidth: true
                         implicitHeight: 28
@@ -242,7 +244,36 @@ BarButton {
                             font.pixelSize: 12
                             font.bold: parent.today
                         }
+                        Rectangle {
+                            // A dot under days with events.
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 2
+                            width: 4
+                            height: 4
+                            radius: 2
+                            color: parent.today ? "white" : Appearance.secondary
+                            visible: parent.busy && parent.inMonth
+                        }
                     }
+                }
+            }
+        }
+
+        // --- Events (Google Calendar) ---
+        // CalendarEvents.qml needs the org.kde.liquidcalendar module from liquid-widgets; without
+        // it the Loader fails and this section stays empty.
+        Loader {
+            id: eventsLoader
+            Layout.fillWidth: true
+            source: "CalendarEvents.qml"
+            visible: status === Loader.Ready && item.shown === true
+
+            Connections {
+                target: eventsLoader.item
+                ignoreUnknownSignals: true
+                function onCloseRequested() {
+                    center.visible = false;
                 }
             }
         }

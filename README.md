@@ -49,7 +49,8 @@ transparent top bar. Three parts:
     droplet to send them. Its settings are in Liquid Settings → TideDrop;
   - the Control Center: network, Bluetooth and Do Not Disturb toggles, display brightness,
     volume, and what's playing;
-  - the clock; clicking it opens Notification Center (notification history and a calendar);
+  - the clock; clicking it opens Notification Center (notification history and a calendar, with
+    today's Google Calendar events, or the next ones, when [liquid-widgets](https://github.com/liquid-de/liquid-widgets) is installed);
   - notifications: Plasma's own Notifications widget, which the bar adds to itself and keeps
     hidden. Its popups show at the top right as usual.
 
@@ -172,6 +173,7 @@ for a frosted backdrop: the glass is drawn over it.
 | `topbar/AppMenuBar.qml` | Logo menu, app name, app menu buttons |
 | `topbar/*Button.qml` | Status icons, Control Center and their popups |
 | `topbar/Clock.qml` | Clock, Notification Center and calendar |
+| `topbar/CalendarEvents.qml` | Google Calendar events under the calendar (needs liquid-widgets' `org.kde.liquidcalendar`) |
 | `topbar/NotificationCard.qml` | One notification in Notification Center |
 | `topbar/Popup*.qml` | Popup window and its controls (switch, slider, rows) |
 | `topbar/plugin/` | C++ for the bar: app menus over D-Bus (`appmenu`), apps and favorites (`applications`), colours and glass check (`appearance`), updates, blur, system actions |

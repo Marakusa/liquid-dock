@@ -14,6 +14,7 @@ plasma_add_applet(org.kde.liquidshell.topbar
         AppMenuBar.qml
         StatusArea.qml
         Clock.qml
+        CalendarEvents.qml
         Popup.qml
         PopupSwitch.qml
         PopupHeader.qml
