@@ -42,7 +42,7 @@ transparent top bar. Three parts:
   - status icons with popups: system updates from cachy-update/arch-update (a dot when some are waiting, with
     Update Now; the bar also checks hourly), Bluetooth, sound (volume, output device) and network (Wi-Fi
     networks or Ethernet);
-  - TideDrop, when [tidedropd](https://github.com/Marakusa/tidedrop) is installed: a clipboard
+  - TideDrop, when [tidedropd](https://github.com/liquid-de/tidedrop) is installed: a clipboard
     shared with your other devices (including an iPhone), end-to-end encrypted through your own
     server. The droplet's popup has the Sync switch, recent items (click to copy), transfers,
     your devices with Add Device (a QR code) and Remove, and Send Files…; drop files on the
