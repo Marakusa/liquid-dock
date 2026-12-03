@@ -45,7 +45,8 @@ public:
         return m_lastChecked;
     }
 
-    // Opens a terminal running arch-update, which installs the updates.
+    // Installs the updates: opens Liquid Settings' Software Update page and starts them there,
+    // or without Liquid Settings, opens a terminal running arch-update.
     Q_INVOKABLE void update();
     // Checks for new updates in the background (the file changes when it's done).
     Q_INVOKABLE void check();

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The system updates icon, shown whenever cachy-update (arch-update) is installed, with a dot
-// while it has found updates. Its popup lists the packages, with an Update Now button that runs
-// arch-update in a terminal, or says the system is up to date.
+// while it has found updates. Its popup lists the packages, with an Update Now button that starts
+// them in Liquid Settings' Software Update page (or runs arch-update in a terminal without it),
+// or says the system is up to date.
 import QtQuick
 import QtQuick.Layouts
 import org.kde.liquidshell

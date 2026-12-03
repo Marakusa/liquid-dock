@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "updatessource.h"
 
+#include <KIO/CommandLauncherJob>
 #include <KTerminalLauncherJob>
 
 #include <QDir>
@@ -83,6 +84,14 @@ void UpdatesSource::reload()
 
 void UpdatesSource::update()
 {
+    // Liquid Settings' Software Update page installs them in place, with per-package progress.
+    if (!QStandardPaths::findExecutable(QStringLiteral("liquid-settings")).isEmpty()) {
+        auto *job = new KIO::CommandLauncherJob(QStringLiteral("liquid-settings"),
+                                                {QStringLiteral("general/software-update"), QStringLiteral("--action"), QStringLiteral("update")});
+        job->setDesktopName(QStringLiteral("org.kde.liquidsettings"));
+        job->start();
+        return;
+    }
     auto *job = new KTerminalLauncherJob(QStringLiteral("arch-update"));
     job->start();
 }
