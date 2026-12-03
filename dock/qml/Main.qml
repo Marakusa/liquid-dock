@@ -53,13 +53,10 @@ Window {
         id: settings
         category: "Dock"
         property var launchers: [
-            "applications:org.kde.dolphin.desktop",
+            "applications:org.kde.scouter.desktop",
+            "applications:org.kde.liquidsettings.desktop",
             "applications:org.kde.konsole.desktop",
-            "applications:org.kde.kate.desktop",
-            "applications:org.kde.gwenview.desktop",
-            "applications:org.kde.kcalc.desktop",
-            "applications:org.kde.spectacle.desktop",
-            "applications:systemsettings.desktop",
+            "applications:firefox.desktop",
         ]
     }
 

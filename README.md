@@ -102,7 +102,8 @@ qdbus6 org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect liquidglass
 sudo xargs rm < build/install_manifest.txt
 ```
 
-Pinned apps are kept in `~/.config/liquid-dock/liquid-dock.conf`.
+Pinned apps are kept in `~/.config/liquid-dock/liquid-dock.conf` (`[Dock] launchers=`).
+Without that file the dock pins Scouter, Liquid Settings, Konsole and Firefox.
 
 ## Try it in a nested session first
 
