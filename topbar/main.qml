@@ -139,6 +139,13 @@ ContainmentItem {
         }
     }
 
+    // Plasma doesn't update a NoBackground panel's input region when the panel's size changes
+    // late (a screen that changed resolution, e.g. around a game): the bar's right end would
+    // stop taking clicks. See panelinputregion.h.
+    PanelInputRegion {
+        window: root.Window.window
+    }
+
     // The task manager model, for the active window (its app name and menus).
     TaskManager.TasksModel {
         id: tasks
@@ -147,6 +154,9 @@ ContainmentItem {
         filterByVirtualDesktop: false
         filterByActivity: false
     }
+    // Only for its change signal: never pass this to tasks.data(). It's a plain QModelIndex, which
+    // goes stale as soon as the model's rows change, and the model crashes on a stale index (e.g.
+    // when Plasma re-evaluates all bindings at startup).
     readonly property var activeTask: tasks.activeTask
     // Bumped when task data changes (e.g. a window publishes its menu after it appears), so the
     // bindings below re-read it.
@@ -156,10 +166,24 @@ ContainmentItem {
         function onDataChanged() {
             root.taskRevision++;
         }
+        function onRowsInserted() {
+            root.taskRevision++;
+        }
+        function onRowsRemoved() {
+            root.taskRevision++;
+        }
+        function onLayoutChanged() {
+            root.taskRevision++;
+        }
+        function onModelReset() {
+            root.taskRevision++;
+        }
     }
     function activeData(role) {
         void root.taskRevision;
-        return activeTask.valid ? tasks.data(activeTask, role) : undefined;
+        // A fresh index from the model each time.
+        const index = tasks.activeTask;
+        return index.valid ? tasks.data(index, role) : undefined;
     }
     readonly property string activeAppName: activeData(TaskManager.AbstractTasksModel.AppName) || activeData(Qt.DisplayRole) || ""
     readonly property string activeMenuService: activeData(TaskManager.AbstractTasksModel.ApplicationMenuServiceName) || ""

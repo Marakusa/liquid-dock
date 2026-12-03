@@ -11,6 +11,7 @@ target_sources(liquidshellplugin PRIVATE
     appmenu.cpp appmenu.h
     systeminfo.cpp systeminfo.h
     windowblur.cpp windowblur.h
+    panelinputregion.cpp panelinputregion.h
     appearance.cpp appearance.h
     applications.cpp applications.h
     tidedropsource.cpp tidedropsource.h
