@@ -72,7 +72,7 @@ PlasmaCore.Dialog {
                 id: column
                 anchors.fill: parent
                 anchors.margins: popup.padding
-                spacing: 2
+                spacing: 0
             }
         }
 

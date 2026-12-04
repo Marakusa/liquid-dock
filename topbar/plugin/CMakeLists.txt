@@ -9,6 +9,8 @@ ecm_add_qml_module(liquidshellplugin URI org.kde.liquidshell GENERATE_PLUGIN_SOU
 target_sources(liquidshellplugin PRIVATE
     updatessource.cpp updatessource.h
     appmenu.cpp appmenu.h
+    dbusmenu.cpp dbusmenu.h
+    trayitems.cpp trayitems.h
     systeminfo.cpp systeminfo.h
     windowblur.cpp windowblur.h
     panelinputregion.cpp panelinputregion.h

@@ -68,6 +68,8 @@ BarButton {
 
         PopupHeader {
             text: devices.wirelessDeviceAvailable ? "Wi-Fi" : "Network"
+            subtitle: devices.wirelessDeviceAvailable && !enabledConnections.wirelessEnabled ? "Off"
+                : connectionIcon.connecting ? "Connecting…" : net.offline ? "Not connected" : "Connected"
             switchVisible: devices.wirelessDeviceAvailable
             checked: enabledConnections.wirelessEnabled
             onToggled: checked => handler.enableWireless(checked)

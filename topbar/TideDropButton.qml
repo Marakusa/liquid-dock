@@ -108,7 +108,8 @@ BarButton {
         }
         Text {
             Layout.fillWidth: true
-            Layout.leftMargin: 6
+            Layout.leftMargin: 30
+            Layout.rightMargin: 8
             Layout.bottomMargin: 4
             visible: text !== ""
             text: !source.running ? "Starting…"
@@ -212,7 +213,7 @@ BarButton {
                 }
                 PopupButton {
                     visible: td.confirmRemove === modelData.id && td.removing === ""
-                    Layout.leftMargin: 35
+                    Layout.leftMargin: 20 // under the device name
                     text: "Remove “" + modelData.name + "” (switches to a new key)"
                     onClicked: {
                         td.removing = modelData.id;
@@ -223,7 +224,8 @@ BarButton {
         }
         Text {
             Layout.fillWidth: true
-            Layout.leftMargin: 6
+            Layout.leftMargin: 30
+            Layout.rightMargin: 8
             visible: td.removeError !== ""
             text: td.removeError
             wrapMode: Text.Wrap
@@ -246,8 +248,8 @@ BarButton {
         ColumnLayout {
             visible: td.showAddDevice && td.pairingLink !== ""
             Layout.fillWidth: true
-            Layout.leftMargin: 6
-            Layout.rightMargin: 6
+            Layout.leftMargin: 30
+            Layout.rightMargin: 8
             Layout.topMargin: 4
             spacing: 6
 
@@ -272,6 +274,7 @@ BarButton {
                 }
             }
             PopupButton {
+                Layout.leftMargin: -30 // the column is already on the text column
                 text: "Copy Link"
                 onClicked: source.copyPairingLink(td.pairingLink)
             }

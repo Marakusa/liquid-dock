@@ -8,16 +8,10 @@
 #include <QVariantMap>
 #include <QtQmlIntegration>
 
+#include "dbusmenu.h"
+
 class QAction;
 class QMenu;
-
-// One node of a com.canonical.dbusmenu layout: (ia{sv}av).
-struct DBusMenuLayoutItem {
-    int id = 0;
-    QVariantMap properties;
-    QList<DBusMenuLayoutItem> children;
-};
-Q_DECLARE_METATYPE(DBusMenuLayoutItem)
 
 // The menus of the active window, read over D-Bus (com.canonical.dbusmenu), which is how KDE and
 // Qt apps publish their menu bar for a global menu. KWin tells the task manager each window's

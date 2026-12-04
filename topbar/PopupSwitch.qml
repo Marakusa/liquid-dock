@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// A macOS-style toggle switch.
+// A macOS (Tahoe) style toggle switch: a wide track with a pill-shaped knob.
 import QtQuick
 import org.kde.liquidshell
 
@@ -9,8 +9,8 @@ MouseArea {
     property bool checked: false
     signal toggled(bool checked)
 
-    implicitWidth: 32
-    implicitHeight: 19
+    implicitWidth: 40
+    implicitHeight: 24
     onClicked: toggled(!checked)
 
     Rectangle {
@@ -20,13 +20,17 @@ MouseArea {
         Behavior on color { ColorAnimation { duration: 150 } }
 
         Rectangle {
-            width: parent.height - 3
-            height: width
-            radius: width / 2
-            y: 1.5
-            x: toggle.checked ? parent.width - width - 1.5 : 1.5
-            color: Appearance.foreground
-            Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+            readonly property real inset: 2
+            width: 24 + (toggle.pressed ? 3 : 0)
+            height: parent.height - 2 * inset
+            radius: height / 2
+            y: inset
+            x: toggle.checked ? parent.width - width - inset : inset
+            color: "white"
+            border.width: 0.5
+            border.color: Qt.rgba(0, 0, 0, 0.12)
+            Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+            Behavior on width { NumberAnimation { duration: 120 } }
         }
     }
 }

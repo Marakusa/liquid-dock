@@ -20,102 +20,16 @@
 #include <QTimer>
 #include <QWindow>
 
-static const QString s_interface = QStringLiteral("com.canonical.dbusmenu");
+using DBusMenu::toPlainLabel;
+using DBusMenu::toQtLabel;
+using DBusMenu::toShortcut;
 
-// D-Bus (de)marshalling of a layout node: (ia{sv}av), where each child is a variant holding
-// another node.
-QDBusArgument &operator<<(QDBusArgument &arg, const DBusMenuLayoutItem &item)
-{
-    arg.beginStructure();
-    arg << item.id << item.properties;
-    arg.beginArray(qMetaTypeId<QDBusVariant>());
-    for (const DBusMenuLayoutItem &child : item.children) {
-        arg << QDBusVariant(QVariant::fromValue(child));
-    }
-    arg.endArray();
-    arg.endStructure();
-    return arg;
-}
-
-const QDBusArgument &operator>>(const QDBusArgument &arg, DBusMenuLayoutItem &item)
-{
-    arg.beginStructure();
-    arg >> item.id >> item.properties;
-    arg.beginArray();
-    item.children.clear();
-    while (!arg.atEnd()) {
-        QDBusVariant variant;
-        arg >> variant;
-        DBusMenuLayoutItem child;
-        variant.variant().value<QDBusArgument>() >> child;
-        item.children.append(child);
-    }
-    arg.endArray();
-    arg.endStructure();
-    return arg;
-}
-
-// dbusmenu labels mark the mnemonic with '_' ("__" is a literal underscore); Qt uses '&'.
-static QString toQtLabel(const QString &label)
-{
-    QString out;
-    out.reserve(label.size() + 2);
-    for (int i = 0; i < label.size(); ++i) {
-        const QChar c = label.at(i);
-        if (c == QLatin1Char('&')) {
-            out += QStringLiteral("&&");
-        } else if (c == QLatin1Char('_')) {
-            if (i + 1 < label.size() && label.at(i + 1) == QLatin1Char('_')) {
-                out += QLatin1Char('_');
-                ++i;
-            } else {
-                out += QLatin1Char('&');
-            }
-        } else {
-            out += c;
-        }
-    }
-    return out;
-}
-
-// Plain label for the bar's buttons: no mnemonic markers.
-static QString toPlainLabel(const QString &label)
-{
-    QString out = toQtLabel(label);
-    out.replace(QStringLiteral("&&"), QStringLiteral("\x01"));
-    out.remove(QLatin1Char('&'));
-    out.replace(QStringLiteral("\x01"), QStringLiteral("&"));
-    return out;
-}
-
-// "shortcut" is aas, e.g. [["Control", "Shift", "N"]].
-static QKeySequence toShortcut(const QVariant &value)
-{
-    if (!value.canConvert<QDBusArgument>()) {
-        return {};
-    }
-    QList<QStringList> chords;
-    const QDBusArgument arg = value.value<QDBusArgument>();
-    arg >> chords;
-    QStringList parts;
-    for (QStringList chord : std::as_const(chords)) {
-        for (QString &key : chord) {
-            if (key == QLatin1String("Control")) {
-                key = QStringLiteral("Ctrl");
-            } else if (key == QLatin1String("Super")) {
-                key = QStringLiteral("Meta");
-            }
-        }
-        parts << chord.join(QLatin1Char('+'));
-    }
-    return QKeySequence::fromString(parts.join(QStringLiteral(", ")));
-}
+static const QString &s_interface = DBusMenu::interface;
 
 AppMenu::AppMenu(QObject *parent)
     : QObject(parent)
 {
-    qDBusRegisterMetaType<DBusMenuLayoutItem>();
-    qDBusRegisterMetaType<QList<QStringList>>();
+    DBusMenu::registerTypes();
 
     // Apps only publish their menus while KDE's app-menu service (a kded module) is running and
     // the menu style is "Widget" (a global menu in a panel), which is what Plasma's own Global
@@ -203,26 +117,12 @@ void AppMenu::scheduleRefresh()
 
 bool AppMenu::fetchLayout(int parentId, DBusMenuLayoutItem *out)
 {
-    if (m_service.isEmpty() || m_path.isEmpty()) {
-        return false;
-    }
-    QDBusMessage call = QDBusMessage::createMethodCall(m_service, m_path, s_interface, QStringLiteral("GetLayout"));
-    call << parentId << -1 << QStringList();
-    // Local and fast; a short timeout keeps a hung app from freezing the bar.
-    const QDBusMessage reply = QDBusConnection::sessionBus().call(call, QDBus::Block, 500);
-    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 2) {
-        return false;
-    }
-    reply.arguments().at(1).value<QDBusArgument>() >> *out;
-    return true;
+    return DBusMenu::fetchLayout(m_service, m_path, parentId, out);
 }
 
 void AppMenu::aboutToShow(int id)
 {
-    // Lets the app update the menu's contents (e.g. Recent Files) before it's shown.
-    QDBusMessage call = QDBusMessage::createMethodCall(m_service, m_path, s_interface, QStringLiteral("AboutToShow"));
-    call << id;
-    QDBusConnection::sessionBus().call(call, QDBus::Block, 300);
+    DBusMenu::aboutToShow(m_service, m_path, id);
 }
 
 void AppMenu::refreshTopLevel()
@@ -320,10 +220,7 @@ void AppMenu::fill(QMenu *menu, const DBusMenuLayoutItem &item)
 
 void AppMenu::sendClicked(int id)
 {
-    QDBusMessage call = QDBusMessage::createMethodCall(m_service, m_path, s_interface, QStringLiteral("Event"));
-    call << id << QStringLiteral("clicked") << QVariant::fromValue(QDBusVariant(QVariant(QString())))
-         << uint(QDateTime::currentSecsSinceEpoch());
-    QDBusConnection::sessionBus().asyncCall(call);
+    DBusMenu::sendClicked(m_service, m_path, id);
 }
 
 void AppMenu::setOpenIndex(int index)

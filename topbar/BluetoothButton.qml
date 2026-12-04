@@ -68,6 +68,8 @@ BarButton {
 
         PopupHeader {
             text: "Bluetooth"
+            subtitle: !bt.on ? "Off" : bt.connectedCount === 1 ? "1 device connected"
+                : bt.connectedCount > 1 ? bt.connectedCount + " devices connected" : "On"
             switchVisible: true
             checked: bt.on
             onToggled: checked => bt.setOn(checked)
@@ -78,8 +80,9 @@ BarButton {
             visible: bt.on && bt.pairedCount > 0
         }
         Text {
-            Layout.leftMargin: 6
+            Layout.leftMargin: 30
             Layout.topMargin: 2
+            Layout.bottomMargin: 4
             visible: bt.on && bt.pairedCount === 0
             text: "No paired devices"
             color: Appearance.secondary

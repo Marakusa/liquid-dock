@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Status icons on the right: updates, TideDrop, Bluetooth, audio, network and the Control Center.
+// Status icons on the right: other apps' tray icons, updates, TideDrop, Bluetooth, audio, network and the Control Center.
 import QtQuick
 import QtQuick.Layouts
+import org.kde.liquidshell
 
 RowLayout {
     id: status
@@ -10,6 +11,18 @@ RowLayout {
 
     spacing: 0
 
+    // Other apps' tray icons, left of ours as on macOS.
+    TrayItems {
+        id: trayItems
+    }
+    Repeater {
+        model: trayItems
+        delegate: TrayButton {
+            Layout.fillHeight: true
+            bar: status.bar
+            items: trayItems
+        }
+    }
     UpdatesButton {
         Layout.fillHeight: true
         bar: status.bar

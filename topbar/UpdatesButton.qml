@@ -46,21 +46,15 @@ BarButton {
 
         PopupHeader {
             text: (SystemInfo.distroName || "System") + " Updates"
-        }
-        Text {
-            Layout.fillWidth: true
-            Layout.leftMargin: 6
-            Layout.bottomMargin: 4
-            text: updates.checking ? "Checking for updates…"
+            subtitle: updates.checking ? "Checking for updates…"
                 : updates.count === 1 ? "1 update available"
                 : updates.count > 1 ? updates.count + " updates available"
                 : "Your system is up to date"
-            color: Appearance.secondary
-            font.pixelSize: 12
         }
         Text {
             Layout.fillWidth: true
-            Layout.leftMargin: 6
+            Layout.leftMargin: 30
+            Layout.rightMargin: 8
             Layout.bottomMargin: 4
             visible: updates.count === 0 && !updates.checking && !isNaN(updates.lastChecked)
             text: "Last checked " + Qt.formatDateTime(updates.lastChecked,
@@ -75,8 +69,8 @@ BarButton {
             visible: updates.count > 0
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(contentHeight, 220)
-            Layout.leftMargin: 6
-            Layout.rightMargin: 6
+            Layout.leftMargin: 30
+            Layout.rightMargin: 8
             clip: true
             model: updates.packages
             boundsBehavior: Flickable.StopAtBounds

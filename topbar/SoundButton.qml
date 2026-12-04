@@ -43,10 +43,14 @@ BarButton {
 
         PopupHeader {
             text: "Sound"
+            subtitle: !sound.sink ? "No output device" : sound.sink.muted ? "Muted · " + sound.sink.description
+                : Math.round(sound.level * 100) + " % · " + sound.sink.description
         }
         PopupSlider {
-            Layout.leftMargin: 6
-            Layout.rightMargin: 6
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.topMargin: 2
+            Layout.bottomMargin: 4
             symbol: sound.symbol === "speaker-muted" ? "speaker-muted" : "speaker-1"
             enabled: !!sound.sink
             // Don't fight the user's drag with updates coming back from the server.
