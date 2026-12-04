@@ -111,7 +111,7 @@ private:
 
     // The style for a window, or nothing if it gets no glass.
     std::optional<GlassStyle> styleFor(EffectWindow *w) const;
-    static std::optional<GlassStyle> styleFromCaption(const QString &caption);
+    std::optional<GlassStyle> styleFromCaption(const QString &caption) const;
     void slotWindowClosed(EffectWindow *w);
     void windowMoved(EffectWindow *w, const RectF &oldGeometry);
     bool animating(const WindowData &data, Clock::time_point now) const;

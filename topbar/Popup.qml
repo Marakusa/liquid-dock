@@ -19,7 +19,7 @@ PlasmaCore.Dialog {
     // Continuous-curvature (squircle) corners as on macOS: a superellipse arc (exponent 3) about
     // 1.5 times as long as a circular corner with the same look, so the edge eases into the curve
     // instead of turning at a point. Higher exponents look boxier, not rounder.
-    readonly property int radius: 34
+    readonly property int radius: 26
     readonly property real squircle: 3
     readonly property int gap: 6 // between the bar and the panel
     readonly property int padding: 10
@@ -49,9 +49,10 @@ PlasmaCore.Dialog {
         }
     }
 
-    // How the liquidglass effect draws us: more frosted and less lens-like than the dock.
-    title: "liquidglass;radius=" + radius + ";squircle=" + squircle + ";bezel=10;refraction=5;aberration=0.03;blur=1.5"
-        + ";saturation=1.6;highlight=0.4;insettop=" + gap + ";tint=" + Appearance.glassTint + ";anim=popup"
+    // How the liquidglass effect draws us: the dock's own glass material (lens rim, refraction,
+    // tint and highlight, as set for the dock), over the frosted backdrop that WindowBlur asks
+    // KWin for, so text stays readable.
+    title: "liquidglass;material=dock;radius=" + radius + ";squircle=" + squircle + ";insettop=" + gap + ";anim=popup"
 
     mainItem: Item {
         width: popup.contentWidth

@@ -168,9 +168,11 @@ RectF LiquidGlassEffect::glassRect(EffectWindow *w, const GlassStyle &style)
 
 // "liquidglass;key=value;..." -> a style. Keys: radius, squircle, bezel, refraction, aberration,
 // blur, saturation, highlight, insettop, insetbottom (logical px or plain numbers), tint=r,g,b,a
-// (0-255) and anim=popup|notification. Anything after the first space is ignored (KWin may add
-// " <2>" to repeated titles). Defaults suit small frosted panels.
-std::optional<LiquidGlassEffect::GlassStyle> LiquidGlassEffect::styleFromCaption(const QString &caption)
+// (0-255), anim=popup|notification and material=dock, which starts from the dock's glass (its
+// bezel, refraction, aberration, blur, saturation, tint and highlight, as configured) so a window
+// looks like the dock; keys given after it still override. Anything after the first space is
+// ignored (KWin may add " <2>" to repeated titles). Defaults suit small frosted panels.
+std::optional<LiquidGlassEffect::GlassStyle> LiquidGlassEffect::styleFromCaption(const QString &caption) const
 {
     static const QString prefix = QStringLiteral("liquidglass");
     if (!caption.startsWith(prefix)) {
@@ -191,6 +193,15 @@ std::optional<LiquidGlassEffect::GlassStyle> LiquidGlassEffect::styleFromCaption
     style.tint = QColor(30, 30, 32, 110);
     style.highlight = 0.35;
     const QStringList parts = spec.mid(prefix.size()).split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    if (parts.contains(QLatin1String("material=dock"))) {
+        style.bezel = m_dockStyle.bezel;
+        style.refraction = m_dockStyle.refraction;
+        style.aberration = m_dockStyle.aberration;
+        style.blurRadius = m_dockStyle.blurRadius;
+        style.saturation = m_dockStyle.saturation;
+        style.tint = m_dockStyle.tint;
+        style.highlight = m_dockStyle.highlight;
+    }
     for (const QString &part : parts) {
         const QString key = part.section(QLatin1Char('='), 0, 0).toLower();
         const QString value = part.section(QLatin1Char('='), 1);
