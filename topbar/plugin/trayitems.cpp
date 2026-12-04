@@ -18,11 +18,25 @@
 #include <QTextDocumentFragment>
 #include <QtEndian>
 
+#include <KConfigGroup>
+#include <KSharedConfig>
+
 static const QString s_watcherService = QStringLiteral("org.kde.StatusNotifierWatcher");
 static const QString s_watcherPath = QStringLiteral("/StatusNotifierWatcher");
 static const QString s_watcherInterface = QStringLiteral("org.kde.StatusNotifierWatcher");
 static const QString s_itemInterface = QStringLiteral("org.kde.StatusNotifierItem");
 static const QString s_propertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
+
+// The bar's settings; [Tray] is shared with Liquid Settings.
+static KSharedConfig::Ptr shellConfig()
+{
+    return KSharedConfig::openConfig(QStringLiteral("liquidshellrc"), KConfig::NoGlobals);
+}
+
+static KConfigGroup trayGroup()
+{
+    return shellConfig()->group(QStringLiteral("Tray"));
+}
 
 // a(iiay): images as ARGB32 in network byte order. Takes the largest.
 static QImage readPixmaps(const QDBusArgument &arg)
@@ -96,7 +110,7 @@ static QIcon resolveIcon(const QString &name, const QString &themePath, const QV
     return {};
 }
 
-TrayItems::TrayItems(QObject *parent)
+StatusNotifierItems::StatusNotifierItems(QObject *parent)
     : QAbstractListModel(parent)
 {
     QDBusConnection bus = QDBusConnection::sessionBus();
@@ -127,14 +141,14 @@ TrayItems::TrayItems(QObject *parent)
     });
 }
 
-void TrayItems::registerHost()
+void StatusNotifierItems::registerHost()
 {
     QDBusMessage call = QDBusMessage::createMethodCall(s_watcherService, s_watcherPath, s_watcherInterface, QStringLiteral("RegisterStatusNotifierHost"));
     call << m_hostName;
     QDBusConnection::sessionBus().asyncCall(call);
 }
 
-void TrayItems::readItems()
+void StatusNotifierItems::readItems()
 {
     QDBusMessage call = QDBusMessage::createMethodCall(s_watcherService, s_watcherPath, s_propertiesInterface, QStringLiteral("Get"));
     call << s_watcherInterface << QStringLiteral("RegisteredStatusNotifierItems");
@@ -158,7 +172,7 @@ void TrayItems::readItems()
     });
 }
 
-void TrayItems::itemRegistered(const QString &address)
+void StatusNotifierItems::itemRegistered(const QString &address)
 {
     if (address.isEmpty() || indexOf(address) >= 0) {
         return;
@@ -185,7 +199,7 @@ void TrayItems::itemRegistered(const QString &address)
     readProperties(address);
 }
 
-void TrayItems::itemUnregistered(const QString &address)
+void StatusNotifierItems::itemUnregistered(const QString &address)
 {
     const int row = indexOf(address);
     if (row < 0) {
@@ -202,7 +216,7 @@ void TrayItems::itemUnregistered(const QString &address)
     endRemoveRows();
 }
 
-void TrayItems::itemChanged(const QDBusMessage &message)
+void StatusNotifierItems::itemChanged(const QDBusMessage &message)
 {
     const int row = indexOfSender(message);
     if (row >= 0) {
@@ -210,13 +224,13 @@ void TrayItems::itemChanged(const QDBusMessage &message)
     }
 }
 
-void TrayItems::itemStatusChanged(const QString &status, const QDBusMessage &message)
+void StatusNotifierItems::itemStatusChanged(const QString &status, const QDBusMessage &message)
 {
     Q_UNUSED(status)
     itemChanged(message);
 }
 
-void TrayItems::readProperties(const QString &key)
+void StatusNotifierItems::readProperties(const QString &key)
 {
     const int row = indexOf(key);
     if (row < 0) {
@@ -236,6 +250,8 @@ void TrayItems::readProperties(const QString &key)
         const QVariantMap p = reply.value();
         Item &item = m_items[row];
 
+        item.id = p.value(QStringLiteral("Id")).toString();
+        item.loaded = true;
         item.status = p.value(QStringLiteral("Status")).toString();
         item.itemIsMenu = p.value(QStringLiteral("ItemIsMenu")).toBool();
         item.menuPath = p.value(QStringLiteral("Menu")).value<QDBusObjectPath>().path();
@@ -256,7 +272,7 @@ void TrayItems::readProperties(const QString &key)
             arg.endStructure();
         }
         const QString title = p.value(QStringLiteral("Title")).toString();
-        item.title = !title.isEmpty() ? title : !tipTitle.isEmpty() ? tipTitle : p.value(QStringLiteral("Id")).toString();
+        item.title = !title.isEmpty() ? title : !tipTitle.isEmpty() ? tipTitle : item.id;
         item.subtitle = QTextDocumentFragment::fromHtml(tipText).toPlainText().simplified();
         if (item.subtitle == item.title) {
             item.subtitle.clear();
@@ -274,13 +290,30 @@ void TrayItems::readProperties(const QString &key)
             icon = QIcon::fromTheme(QStringLiteral("application-x-executable"));
         }
         item.icon = icon;
+        remember(item, p.value(QStringLiteral("IconName")).toString(), themePath);
 
         const QModelIndex changed = index(row);
         Q_EMIT dataChanged(changed, changed);
     });
 }
 
-int TrayItems::indexOf(const QString &key) const
+// Every app seen in the tray goes into [Tray][Known] (Id = title, icon name, icon theme path),
+// so Liquid Settings can list apps that aren't running at the moment.
+void StatusNotifierItems::remember(const Item &item, const QString &iconName, const QString &iconThemePath)
+{
+    if (item.id.isEmpty()) {
+        return;
+    }
+    KConfigGroup known = trayGroup().group(QStringLiteral("Known"));
+    const QStringList entry{item.title, iconName, iconThemePath};
+    if (known.readEntry(item.id, QStringList()) == entry) {
+        return;
+    }
+    known.writeEntry(item.id, entry);
+    known.sync();
+}
+
+int StatusNotifierItems::indexOf(const QString &key) const
 {
     for (int i = 0; i < m_items.size(); ++i) {
         if (m_items.at(i).key == key) {
@@ -290,7 +323,7 @@ int TrayItems::indexOf(const QString &key) const
     return -1;
 }
 
-int TrayItems::indexOfSender(const QDBusMessage &message) const
+int StatusNotifierItems::indexOfSender(const QDBusMessage &message) const
 {
     for (int i = 0; i < m_items.size(); ++i) {
         const Item &item = m_items.at(i);
@@ -301,12 +334,12 @@ int TrayItems::indexOfSender(const QDBusMessage &message) const
     return -1;
 }
 
-int TrayItems::rowCount(const QModelIndex &parent) const
+int StatusNotifierItems::rowCount(const QModelIndex &parent) const
 {
     return parent.isValid() ? 0 : m_items.size();
 }
 
-QVariant TrayItems::data(const QModelIndex &index, int role) const
+QVariant StatusNotifierItems::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid() || index.row() >= m_items.size()) {
         return {};
@@ -315,6 +348,10 @@ QVariant TrayItems::data(const QModelIndex &index, int role) const
     switch (role) {
     case KeyRole:
         return item.key;
+    case IdRole:
+        return item.id;
+    case LoadedRole:
+        return item.loaded;
     case Qt::DisplayRole:
     case TitleRole:
         return item.title;
@@ -334,10 +371,12 @@ QVariant TrayItems::data(const QModelIndex &index, int role) const
     return {};
 }
 
-QHash<int, QByteArray> TrayItems::roleNames() const
+QHash<int, QByteArray> StatusNotifierItems::roleNames() const
 {
     return {
         {KeyRole, "key"},
+        {IdRole, "id"},
+        {LoadedRole, "loaded"},
         {TitleRole, "title"},
         {SubtitleRole, "subtitle"},
         {IconRole, "icon"},
@@ -348,7 +387,7 @@ QHash<int, QByteArray> TrayItems::roleNames() const
     };
 }
 
-void TrayItems::call(int row, const QString &method, const QVariantList &args)
+void StatusNotifierItems::call(int row, const QString &method, const QVariantList &args)
 {
     if (row < 0 || row >= m_items.size()) {
         return;
@@ -359,19 +398,108 @@ void TrayItems::call(int row, const QString &method, const QVariantList &args)
     QDBusConnection::sessionBus().asyncCall(message);
 }
 
-void TrayItems::activate(int row, int x, int y)
+void StatusNotifierItems::activate(int row, int x, int y)
 {
     call(row, QStringLiteral("Activate"), {x, y});
 }
 
-void TrayItems::secondaryActivate(int row, int x, int y)
+void StatusNotifierItems::secondaryActivate(int row, int x, int y)
 {
     call(row, QStringLiteral("SecondaryActivate"), {x, y});
 }
 
-void TrayItems::scroll(int row, int delta, bool horizontal)
+void StatusNotifierItems::scroll(int row, int delta, bool horizontal)
 {
     call(row, QStringLiteral("Scroll"), {delta, horizontal ? QStringLiteral("horizontal") : QStringLiteral("vertical")});
+}
+
+TrayItems::TrayItems(QObject *parent)
+    : QSortFilterProxyModel(parent)
+    , m_items(new StatusNotifierItems(this))
+{
+    readSettings();
+    // Liquid Settings writes with KConfig::Notify; the watcher re-reads the file before telling us.
+    m_watcher = KConfigWatcher::create(shellConfig());
+    connect(m_watcher.data(), &KConfigWatcher::configChanged, this, [this](const KConfigGroup &group) {
+        if (group.name() == QLatin1String("Tray")) {
+            readSettings();
+        }
+    });
+    setSourceModel(m_items);
+    setDynamicSortFilter(true);
+    sort(0);
+}
+
+void TrayItems::readSettings()
+{
+    const KConfigGroup tray = trayGroup();
+    const bool monochrome = tray.readEntry("Monochrome", true);
+    const bool showPassive = tray.readEntry("ShowPassive", false);
+    const QString leftClick = tray.readEntry("LeftClick", QStringLiteral("menu")) == QLatin1String("activate") ? QStringLiteral("activate") : QStringLiteral("menu");
+    const QStringList hidden = tray.readEntry("Hidden", QStringList());
+    const QStringList order = tray.readEntry("Order", QStringList());
+
+    if (monochrome != m_monochrome || showPassive != m_showPassive || leftClick != m_leftClick) {
+        const bool refilter = showPassive != m_showPassive;
+        m_monochrome = monochrome;
+        m_showPassive = showPassive;
+        m_leftClick = leftClick;
+        Q_EMIT settingsChanged();
+        if (refilter) {
+            invalidateFilter();
+        }
+    }
+    if (hidden != m_hidden || order != m_order) {
+        m_hidden = hidden;
+        m_order = order;
+        invalidate();
+        sort(0);
+    }
+}
+
+bool TrayItems::filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const
+{
+    const QModelIndex index = m_items->index(sourceRow, 0, sourceParent);
+    // Not before its Id is known, or a hidden app would flash in.
+    if (!index.data(StatusNotifierItems::LoadedRole).toBool()) {
+        return false;
+    }
+    // Like Plasma, apps that say they are idle stay out of the bar unless asked for.
+    if (!m_showPassive && index.data(StatusNotifierItems::StatusRole).toString() == QLatin1String("Passive")) {
+        return false;
+    }
+    return !m_hidden.contains(index.data(StatusNotifierItems::IdRole).toString());
+}
+
+bool TrayItems::lessThan(const QModelIndex &left, const QModelIndex &right) const
+{
+    const auto rank = [this](const QModelIndex &index) {
+        const qsizetype i = m_order.indexOf(index.data(StatusNotifierItems::IdRole).toString());
+        return i < 0 ? m_order.size() : i;
+    };
+    const qsizetype l = rank(left);
+    const qsizetype r = rank(right);
+    return l != r ? l < r : left.row() < right.row();
+}
+
+int TrayItems::sourceRow(int row) const
+{
+    return mapToSource(index(row, 0)).row();
+}
+
+void TrayItems::activate(int row, int x, int y)
+{
+    m_items->activate(sourceRow(row), x, y);
+}
+
+void TrayItems::secondaryActivate(int row, int x, int y)
+{
+    m_items->secondaryActivate(sourceRow(row), x, y);
+}
+
+void TrayItems::scroll(int row, int delta, bool horizontal)
+{
+    m_items->scroll(sourceRow(row), delta, horizontal);
 }
 
 TrayIcon::TrayIcon(QQuickItem *parent)
@@ -402,6 +530,16 @@ void TrayIcon::setColor(const QColor &color)
     update();
 }
 
+void TrayIcon::setMonochrome(bool monochrome)
+{
+    if (monochrome == m_monochrome) {
+        return;
+    }
+    m_monochrome = monochrome;
+    Q_EMIT monochromeChanged();
+    update();
+}
+
 void TrayIcon::paint(QPainter *painter)
 {
     if (m_icon.isNull() || width() <= 0 || height() <= 0) {
@@ -414,7 +552,7 @@ void TrayIcon::paint(QPainter *painter)
         return;
     }
     // Keep only the shape: every pixel becomes the colour, at its own opacity.
-    {
+    if (m_monochrome) {
         QPainter tint(&image);
         tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
         tint.fillRect(image.rect(), m_color);

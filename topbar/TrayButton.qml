@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Another app's tray icon (StatusNotifierItem), drawn white like the bar's own symbols. As with
-// macOS menu bar extras, clicking opens its menu, in a popup like ours; the middle button
-// activates the app (usually shows its window). Apps without a menu are activated on click.
+// Another app's tray icon (StatusNotifierItem), drawn white like the bar's own symbols (or in its
+// own colours, see TrayItems.monochrome). As with macOS menu bar extras, clicking opens its menu,
+// in a popup like ours; the middle button activates the app (usually shows its window). With
+// TrayItems.leftClick "activate" the two buttons swap. Apps without a menu are always activated.
+// Which apps appear, and in what order, is up to TrayItems (idle and hidden ones are left out).
 import QtQuick
 import QtQuick.Layouts
 import org.kde.liquidshell
@@ -19,8 +21,6 @@ BarButton {
     required property string service
     required property string menuPath
 
-    // Like Plasma, apps that say they are idle stay out of the bar.
-    visible: status !== "Passive"
     highlighted: popup.visible
     acceptedButtons: Qt.LeftButton | Qt.MiddleButton
 
@@ -31,7 +31,8 @@ BarButton {
 
     onClicked: mouse => {
         const p = screenPoint();
-        if (mouse.button === Qt.MiddleButton || menuPath === "") {
+        const opensMenu = (mouse.button === Qt.LeftButton) === (items.leftClick !== "activate");
+        if (!opensMenu || menuPath === "") {
             items.activate(index, p.x, p.y);
         } else {
             if (!popup.visible) {
@@ -53,6 +54,7 @@ BarButton {
         height: 16
         source: tray.icon
         color: tray.bar.barColor
+        monochrome: tray.items.monochrome
     }
 
     DBusMenuModel {

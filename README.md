@@ -39,6 +39,10 @@ transparent top bar. Three parts:
     back into it;
   - the active app's name (none on the desktop) and its menus (File, Edit, …), read over D-Bus like Plasma's Global
     Menu; slide across the bar to switch menus, or use the arrow keys;
+  - other apps' tray icons (Discord, Steam, …: StatusNotifierItems), drawn white like ours, with
+    their menus in our popups (click; middle-click activates the app). Colour icons, idle apps,
+    which button opens the menu, and per-app hiding and order are set in Liquid Settings'
+    Tray Icons page (`[Tray]` in `~/.config/liquidshellrc`, followed live);
   - status icons with popups: system updates from cachy-update/arch-update (a dot when some are waiting, with
     Update Now; the bar also checks hourly), Bluetooth, sound (volume, output device) and network (Wi-Fi
     networks or Ethernet);
@@ -199,4 +203,4 @@ for a frosted backdrop: the glass is drawn over it.
   Wayland) show only their name.
 - Top bar: Plasma's network, sound, Bluetooth, brightness, media and notification modules
   aren't stable APIs, so a Plasma update can break a popup. Check after Plasma updates.
-- Top bar: there's no battery item yet, and no third-party tray icons (Discord, Steam, …).
+- Top bar: there's no battery item yet.
